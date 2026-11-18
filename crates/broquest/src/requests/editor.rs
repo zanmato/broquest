@@ -773,20 +773,25 @@ impl RequestEditor {
 
     /// Fill the environment dropdown with the collection's environments.
     ///
-    /// A new tab selects the collection's default environment. Later calls,
-    /// after the environments changed elsewhere, keep the current selection
-    /// when it still exists. When the collection requires an environment the
-    /// "No environment" choice is left out.
+    /// A new tab selects `remembered`, the environment last chosen in the
+    /// collection, or the collection's default when nothing was chosen or
+    /// the choice is gone. Later calls, after the environments changed
+    /// elsewhere, keep the current selection when it still exists. When the
+    /// collection requires an environment the "No environment" choice is
+    /// left out.
     pub fn set_environments(
         &mut self,
         environments: &[EnvironmentToml],
         settings: &EnvironmentSettings,
+        remembered: Option<Option<String>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let previous = self
-            .environments_loaded
-            .then(|| self.selected_environment_name(cx));
+        let previous = if self.environments_loaded {
+            Some(self.selected_environment_name(cx))
+        } else {
+            remembered
+        };
         let (allows_none, selected) = pick_environment(environments, settings, previous);
 
         let mut env_options = Vec::with_capacity(environments.len() + 1);
@@ -3356,6 +3361,30 @@ mod form_tests {
         assert_eq!(
             pick_environment(&envs, &prod, Some(Some("gone".into()))),
             (true, Some(1))
+        );
+    }
+
+    #[test]
+    fn new_tab_starts_on_the_remembered_environment() {
+        // A new tab passes the environment last chosen in the collection,
+        // which wins over the default while it exists.
+        let envs = environments(&["dev", "prod"]);
+        let prod = settings(Some("prod"), false);
+        assert_eq!(
+            pick_environment(&envs, &prod, Some(Some("dev".into()))),
+            (true, Some(0))
+        );
+        // Remembering "No environment" keeps a new tab without one.
+        assert_eq!(pick_environment(&envs, &prod, Some(None)), (true, None));
+        // A remembered environment that was removed gives the default.
+        assert_eq!(
+            pick_environment(&envs, &prod, Some(Some("gone".into()))),
+            (true, Some(1))
+        );
+        // When an environment is required, "No environment" gives the default.
+        assert_eq!(
+            pick_environment(&envs, &settings(Some("prod"), true), Some(None)),
+            (false, Some(1))
         );
     }
 

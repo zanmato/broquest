@@ -202,7 +202,7 @@ impl KeybindingRecorder {
             }
         }
         if is_bindable(keystroke) {
-            self.save(&keystroke.unparse(), cx);
+            self.save(&keystroke.unparse(crate::keybindings::host_os()), cx);
         }
     }
 
@@ -298,7 +298,8 @@ mod tests {
             cx.new(|cx| KeybindingRecorder::new(action, WeakEntity::new_invalid(), window, cx))
         });
         let press = |keystroke: &str, cx: &mut gpui::VisualTestContext| {
-            let keystroke = Keystroke::parse(keystroke).expect("keystroke");
+            let keystroke = Keystroke::parse_with_os(keystroke, crate::keybindings::host_os())
+                .expect("keystroke");
             recorder.update_in(cx, |recorder, window, cx| {
                 if !recorder.is_recording() {
                     recorder.start_recording(window, cx);

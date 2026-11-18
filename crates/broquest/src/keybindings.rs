@@ -1,7 +1,9 @@
 //! The shortcuts users can rebind on the Keybindings settings page, with
 //! their defaults, and the key bindings built from them.
 
-use gpui::KeyBinding;
+use std::rc::Rc;
+
+use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, OperatingSystem};
 
 use crate::app::{NewScratchRequest, OpenSettings, ToggleCommandPalette};
 use crate::collections::{
@@ -170,8 +172,26 @@ pub fn effective_keystroke(settings: &Settings, action: &str) -> String {
 pub fn parse_keystrokes(keystrokes: &str) -> Option<Vec<gpui::Keystroke>> {
     keystrokes
         .split_whitespace()
-        .map(|chord| gpui::Keystroke::parse(chord).ok().filter(is_bindable))
+        .map(|chord| {
+            gpui::Keystroke::parse_with_os(chord, host_os())
+                .ok()
+                .filter(is_bindable)
+        })
         .collect()
+}
+
+/// The operating system `secondary-` resolves against: cmd on macOS, ctrl
+/// elsewhere. Broquest only runs natively, so the build target decides it.
+pub fn host_os() -> OperatingSystem {
+    if cfg!(target_os = "macos") {
+        OperatingSystem::Mac
+    } else if cfg!(target_os = "windows") {
+        OperatingSystem::Windows
+    } else if cfg!(target_os = "freebsd") {
+        OperatingSystem::FreeBsd
+    } else {
+        OperatingSystem::Linux
+    }
 }
 
 /// Whether a keystroke can serve as a shortcut. `Keystroke::parse` takes any
@@ -216,7 +236,7 @@ pub fn keystrokes_valid(keystrokes: &str) -> bool {
 /// The key bindings an action's shortcut makes. Empty for an empty or invalid
 /// shortcut or an unknown action, so callers never hit `KeyBinding::new`'s
 /// panic on malformed input. Save makes three, one for each editor that saves.
-fn key_bindings(action: &str, keystrokes: &str) -> Vec<KeyBinding> {
+fn key_bindings(action: &str, keystrokes: &str, cx: &App) -> Vec<KeyBinding> {
     if keystrokes.trim().is_empty() || !keystrokes_valid(keystrokes) {
         return Vec::new();
     }
@@ -224,36 +244,51 @@ fn key_bindings(action: &str, keystrokes: &str) -> Vec<KeyBinding> {
     let request = Some(REQUEST_EDITOR_CONTEXT);
     let panel = Some(EDITOR_PANEL_CONTEXT);
     match action {
-        "SendRequest" => vec![KeyBinding::new(k, Send, request)],
+        "SendRequest" => vec![bind(k, Send, request, cx)],
         "Save" => vec![
-            KeyBinding::new(k, Save, request),
-            KeyBinding::new(k, collection_editor::Save, Some(COLLECTION_EDITOR_CONTEXT)),
-            KeyBinding::new(k, group_editor::Save, Some(GROUP_EDITOR_CONTEXT)),
+            bind(k, Save, request, cx),
+            bind(
+                k,
+                collection_editor::Save,
+                Some(COLLECTION_EDITOR_CONTEXT),
+                cx,
+            ),
+            bind(k, group_editor::Save, Some(GROUP_EDITOR_CONTEXT), cx),
         ],
-        "CopyResponse" => vec![KeyBinding::new(k, CopyResponse, request)],
-        "FormatBody" => vec![KeyBinding::new(k, FormatBody, request)],
-        "FilterResponse" => vec![KeyBinding::new(k, FilterResponse, request)],
-        "NewRequest" => vec![KeyBinding::new(k, NewScratchRequest, None)],
+        "CopyResponse" => vec![bind(k, CopyResponse, request, cx)],
+        "FormatBody" => vec![bind(k, FormatBody, request, cx)],
+        "FilterResponse" => vec![bind(k, FilterResponse, request, cx)],
+        "NewRequest" => vec![bind(k, NewScratchRequest, None, cx)],
         // Anywhere: the sidebar renames its selection, elsewhere the app
         // renames the active request.
-        "Rename" => vec![KeyBinding::new(k, RenameItem, None)],
-        "Duplicate" => vec![KeyBinding::new(k, DuplicateItem, Some(TREE_CONTEXT))],
-        "ToggleDocsEdit" => vec![KeyBinding::new(
+        "Rename" => vec![bind(k, RenameItem, None, cx)],
+        "Duplicate" => vec![bind(k, DuplicateItem, Some(TREE_CONTEXT), cx)],
+        "ToggleDocsEdit" => vec![bind(
             k,
             collection_editor::ToggleDocsEdit,
             Some(COLLECTION_EDITOR_CONTEXT),
+            cx,
         )],
-        "CloseTab" => vec![KeyBinding::new(k, CloseTab, panel)],
-        "CloseOtherTabs" => vec![KeyBinding::new(k, CloseOtherTabs, panel)],
-        "CloseTabsToTheLeft" => vec![KeyBinding::new(k, CloseTabsToTheLeft, panel)],
-        "CloseTabsToTheRight" => vec![KeyBinding::new(k, CloseTabsToTheRight, panel)],
-        "CloseAllTabs" => vec![KeyBinding::new(k, CloseAllTabs, panel)],
-        "NextTab" => vec![KeyBinding::new(k, NextTab, None)],
-        "PrevTab" => vec![KeyBinding::new(k, PrevTab, None)],
-        "ToggleCommandPalette" => vec![KeyBinding::new(k, ToggleCommandPalette, None)],
-        "OpenSettings" => vec![KeyBinding::new(k, OpenSettings, None)],
+        "CloseTab" => vec![bind(k, CloseTab, panel, cx)],
+        "CloseOtherTabs" => vec![bind(k, CloseOtherTabs, panel, cx)],
+        "CloseTabsToTheLeft" => vec![bind(k, CloseTabsToTheLeft, panel, cx)],
+        "CloseTabsToTheRight" => vec![bind(k, CloseTabsToTheRight, panel, cx)],
+        "CloseAllTabs" => vec![bind(k, CloseAllTabs, panel, cx)],
+        "NextTab" => vec![bind(k, NextTab, None, cx)],
+        "PrevTab" => vec![bind(k, PrevTab, None, cx)],
+        "ToggleCommandPalette" => vec![bind(k, ToggleCommandPalette, None, cx)],
+        "OpenSettings" => vec![bind(k, OpenSettings, None, cx)],
         _ => Vec::new(),
     }
+}
+
+/// A binding of a validated shortcut, with `secondary-` resolved for the host.
+fn bind<A: Action>(keystrokes: &str, action: A, context: Option<&str>, cx: &App) -> KeyBinding {
+    let predicate = context.map(|context| {
+        Rc::new(KeyBindingContextPredicate::parse(context).expect("valid key context"))
+    });
+    KeyBinding::load(keystrokes, Box::new(action), predicate, false, None, cx)
+        .expect("validated keystrokes")
 }
 
 /// The actions whose shortcut is the same keystroke as `action`'s. Shortcuts
@@ -283,7 +318,7 @@ fn normalized(keystrokes: &str) -> String {
     match parse_keystrokes(keystrokes) {
         Some(chords) => chords
             .iter()
-            .map(gpui::Keystroke::unparse)
+            .map(|chord| chord.unparse(host_os()))
             .collect::<Vec<_>>()
             .join(" "),
         None => keystrokes
@@ -296,10 +331,10 @@ fn normalized(keystrokes: &str) -> String {
 
 /// Build the customizable key bindings from settings, layering user overrides
 /// on top of the built-in defaults. Empty or invalid entries are skipped.
-pub fn customizable_key_bindings(settings: &Settings) -> Vec<KeyBinding> {
+pub fn customizable_key_bindings(settings: &Settings, cx: &App) -> Vec<KeyBinding> {
     CUSTOMIZABLE_BINDINGS
         .iter()
-        .flat_map(|def| key_bindings(def.action, &effective_keystroke(settings, def.action)))
+        .flat_map(|def| key_bindings(def.action, &effective_keystroke(settings, def.action), cx))
         .collect()
 }
 
@@ -307,11 +342,12 @@ pub fn customizable_key_bindings(settings: &Settings) -> Vec<KeyBinding> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn every_binding_resolves_to_an_action() {
+    #[gpui::test]
+    fn every_binding_resolves_to_an_action(cx: &mut gpui::TestAppContext) {
+        let cx = &cx.app.borrow();
         for def in CUSTOMIZABLE_BINDINGS {
             assert!(
-                !key_bindings(def.action, "ctrl-f12").is_empty(),
+                !key_bindings(def.action, "ctrl-f12", cx).is_empty(),
                 "{} has no action",
                 def.action
             );
@@ -372,8 +408,9 @@ mod tests {
         assert!(!same_keystrokes("ctrl-k", "ctrl-j"));
     }
 
-    #[test]
-    fn overrides_replace_defaults_and_empty_unbinds() {
+    #[gpui::test]
+    fn overrides_replace_defaults_and_empty_unbinds(cx: &mut gpui::TestAppContext) {
+        let cx = &cx.app.borrow();
         let mut settings = Settings::default();
         assert_eq!(effective_keystroke(&settings, "CloseTab"), "secondary-w");
         settings
@@ -388,7 +425,10 @@ mod tests {
             .filter(|def| !def.default.is_empty())
             .map(|def| if def.action == "Save" { 3 } else { 1 })
             .sum();
-        assert_eq!(customizable_key_bindings(&settings).len(), bound_by_default);
+        assert_eq!(
+            customizable_key_bindings(&settings, cx).len(),
+            bound_by_default
+        );
         settings
             .keybindings
             .insert("SendRequest".to_string(), String::new());
@@ -399,7 +439,7 @@ mod tests {
             .keybindings
             .insert("Save".to_string(), String::new());
         assert_eq!(
-            customizable_key_bindings(&settings).len(),
+            customizable_key_bindings(&settings, cx).len(),
             bound_by_default - 5
         );
     }

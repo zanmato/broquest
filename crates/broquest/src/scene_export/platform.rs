@@ -38,6 +38,10 @@ impl ExportPlatform {
 }
 
 impl Platform for ExportPlatform {
+    fn platform_info(&self) -> gpui::PlatformInfo {
+        self.inner.platform_info()
+    }
+
     fn background_executor(&self) -> BackgroundExecutor {
         self.inner.background_executor()
     }
@@ -147,6 +151,10 @@ impl Platform for ExportPlatform {
 
     fn open_url(&self, url: &str) {
         self.inner.open_url(url)
+    }
+
+    fn on_displays_changed(&self, callback: Box<dyn FnMut()>) {
+        self.inner.on_displays_changed(callback)
     }
 
     fn on_open_urls(&self, callback: Box<dyn FnMut(Vec<String>)>) {

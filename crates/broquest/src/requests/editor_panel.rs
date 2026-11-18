@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use gpui::{
     App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
     IntoElement, MouseButton, ParentElement, Render, ScrollHandle, SharedString,
@@ -99,6 +101,10 @@ pub struct EditorPanel {
     /// The tab last right clicked in the strip, whose menu the strip's
     /// context menu shows. The gpui-kit `Tab` has no context menu of its own.
     context_menu_tab: Option<usize>,
+    /// The environment last chosen in a request tab of each collection, by
+    /// collection path, which new tabs of the collection start on. `None` is
+    /// "No environment". Kept with the session, so it survives a restart.
+    remembered_environments: BTreeMap<String, Option<String>>,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -188,6 +194,7 @@ impl EditorPanel {
             tabs: vec![],
             active_tab_ix: 0,
             tabbar_scroll_handle: ScrollHandle::default(),
+            remembered_environments: BTreeMap::new(),
             context_menu_tab: None,
             _subscriptions: vec![settings_subscription, manager_subscription],
         }
@@ -389,8 +396,19 @@ impl EditorPanel {
             move |editor_panel: &mut Self, _editor, event: &RequestEditorEvent, _window, cx| {
                 let is_dirty = match event {
                     RequestEditorEvent::DirtyStateChanged { is_dirty } => is_dirty,
-                    // Notify so the session picks up the tab's new environment.
+                    // Remember the choice for new tabs of the collection, and
+                    // notify so the session picks it and the tab's new
+                    // environment up.
                     RequestEditorEvent::EnvironmentChanged => {
+                        let editor = request_editor_for_closure.read(cx);
+                        if let Some(collection_path) =
+                            editor.collection_path().filter(|path| !path.is_empty())
+                        {
+                            editor_panel.remembered_environments.insert(
+                                collection_path.to_string(),
+                                editor.selected_environment_name(cx),
+                            );
+                        }
                         cx.notify();
                         return;
                     }
@@ -536,13 +554,14 @@ impl EditorPanel {
             let manager = manager.read(cx);
             let environments = manager.get_collection_environments(collection_path);
             let settings = manager.environment_settings(collection_path);
+            let remembered = self.remembered_environments.get(collection_path).cloned();
             if let Some(environments) = environments {
                 tracing::info!(
                     "Loading {} environments for request editor",
                     environments.len()
                 );
                 request_editor.update(cx, |editor, cx| {
-                    editor.set_environments(&environments, &settings, window, cx);
+                    editor.set_environments(&environments, &settings, remembered, window, cx);
                 });
             } else {
                 tracing::warn!(
@@ -760,6 +779,21 @@ impl EditorPanel {
             }
         }
         (tabs, active)
+    }
+
+    /// The environment last chosen in each collection, to keep with the
+    /// session.
+    pub fn remembered_environments(&self) -> &BTreeMap<String, Option<String>> {
+        &self.remembered_environments
+    }
+
+    /// Bring back the environments a previous session remembered. Call it
+    /// before restoring tabs, so new tabs start on them.
+    pub fn restore_remembered_environments(
+        &mut self,
+        environments: BTreeMap<String, Option<String>>,
+    ) {
+        self.remembered_environments = environments;
     }
 
     /// Reopen the tabs of a previous session. Tabs whose request, group or

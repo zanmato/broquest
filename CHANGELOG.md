@@ -7,6 +7,12 @@ All notable changes to this project will be documented in this file.
 ### Features
 
 - Sticky collection tree
+- Remember the selected environment per collection across restarts
+
+### Changes
+
+- Updated gpui-component and moved to gpui-fast from crates.io
+- Updated the vendored LLRT, which brings rquickjs 0.14
 
 ## [0.1.14] - 2026-10-26
 

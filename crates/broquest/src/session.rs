@@ -1,8 +1,11 @@
 //! The workspace state restored on the next launch: open tabs, the active
-//! tab and which sidebar folders are expanded.
+//! tab, which sidebar folders are expanded and the environment last chosen
+//! in each collection.
 //!
 //! Tabs point at what is saved on disk, never at unsaved edits. A tab whose
 //! request, group or collection no longer exists is skipped on restore.
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +22,11 @@ pub struct Session {
     /// Ids of the expanded collections and groups in the sidebar.
     #[serde(default)]
     pub expanded: Vec<String>,
+    /// The environment last chosen in each collection, by collection path,
+    /// which new request tabs of the collection start on. `None` is "No
+    /// environment".
+    #[serde(default)]
+    pub environments: BTreeMap<String, Option<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -85,6 +93,10 @@ mod tests {
             ],
             active_tab: 2,
             expanded: vec!["collection__work_api".into()],
+            environments: BTreeMap::from([
+                ("/work/api".into(), Some("Local".into())),
+                ("/work/other".into(), None),
+            ]),
         };
 
         assert_eq!(Session::from_json(&session.to_json()), session);
@@ -115,5 +127,6 @@ mod tests {
         );
         assert_eq!(session.active_tab, 0);
         assert!(session.expanded.is_empty());
+        assert!(session.environments.is_empty());
     }
 }

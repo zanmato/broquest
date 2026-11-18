@@ -329,6 +329,7 @@ impl BroquestApp {
             panel.restore_expanded(&session.expanded, cx);
         });
         editor_panel.update(cx, |panel, cx| {
+            panel.restore_remembered_environments(session.environments);
             panel.restore_tabs(&session.tabs, session.active_tab, window, cx);
         });
     }
@@ -383,12 +384,15 @@ impl BroquestApp {
     }
 
     fn save_session(&mut self, cx: &mut Context<Self>) {
-        let (tabs, active_tab) = self.editor_panel.read(cx).session_tabs(cx);
+        let editor_panel = self.editor_panel.read(cx);
+        let (tabs, active_tab) = editor_panel.session_tabs(cx);
+        let environments = editor_panel.remembered_environments().clone();
         let expanded = self.collections_panel.read(cx).expanded_ids(cx);
         let json = Session {
             tabs,
             active_tab,
             expanded,
+            environments,
         }
         .to_json();
         if json == self.saved_session {
@@ -1165,7 +1169,7 @@ fn init_menus(cx: &mut App) {
     // User-customizable shortcuts, resolved from settings (defaults overlaid
     // with any user overrides).
     let settings = AppSettings::global(cx).settings.clone();
-    cx.bind_keys(crate::keybindings::customizable_key_bindings(&settings));
+    cx.bind_keys(crate::keybindings::customizable_key_bindings(&settings, cx));
 
     // Quit is platform-fixed and not user-configurable.
     cx.bind_keys([

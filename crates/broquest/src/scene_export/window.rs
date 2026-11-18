@@ -226,6 +226,10 @@ impl PlatformWindow for ExportWindow {
         self.inner.on_moved(callback)
     }
 
+    fn on_display_changed(&self, callback: Box<dyn FnMut()>) {
+        self.inner.on_display_changed(callback)
+    }
+
     fn on_should_close(&self, callback: Box<dyn FnMut() -> bool>) {
         self.inner.on_should_close(callback)
     }
