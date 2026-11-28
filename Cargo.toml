@@ -24,8 +24,8 @@ description = "Desktop API Client"
 # so these must name the same gpui-fast packages or Cargo builds two copies of
 # gpui. Keep the version requirement in step with the one in gpui-component's
 # workspace Cargo.toml.
-gpui = { package = "gpui-fast", version = "0.1.16" }
-gpui_platform = { package = "gpui-fast-platform", version = "0.1.16", features = [
+gpui = { package = "gpui-fast", version = "0.1.19" }
+gpui_platform = { package = "gpui-fast-platform", version = "0.1.19", features = [
     "font-kit",
     "x11",
     "wayland",

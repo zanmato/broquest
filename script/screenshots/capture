@@ -98,9 +98,11 @@ done
 
 # Without a window manager gpui falls back to server-side decorations, and
 # the app then draws no window controls, leaving them to the window manager.
-# A root window that names a window manager supporting _GTK_FRAME_EXTENTS has
-# gpui draw the client-side frame, controls included, as on a desktop. gpui
-# reads the check property as a WINDOW, a type xprop cannot write.
+# A root window that names a window manager supporting _GTK_FRAME_EXTENTS, and
+# a compositor through _NET_WM_CM_OWNER, has gpui draw the client-side frame,
+# controls included, as on a desktop. gpui-fast asks for the compositor since
+# without one the frame's shadow band would paint black. gpui reads both
+# properties as a WINDOW, a type xprop cannot write.
 DISPLAY="$display" python3 - <<'PY'
 import ctypes
 import ctypes.util
@@ -129,6 +131,10 @@ root = x11.XDefaultRootWindow(display)
 check = (ctypes.c_ulong * 1)(root)
 x11.XChangeProperty(
     display, root, x11.XInternAtom(display, b"_NET_SUPPORTING_WM_CHECK", 0),
+    XA_WINDOW, 32, PROP_MODE_REPLACE, check, 1,
+)
+x11.XChangeProperty(
+    display, root, x11.XInternAtom(display, b"_NET_WM_CM_OWNER", 0),
     XA_WINDOW, 32, PROP_MODE_REPLACE, check, 1,
 )
 supported = (ctypes.c_ulong * 1)(x11.XInternAtom(display, b"_GTK_FRAME_EXTENTS", 0))

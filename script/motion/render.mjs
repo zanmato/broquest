@@ -58,7 +58,26 @@ class Context {
     if (!body) return "";
     const clip = this.clip(item.clip, item);
     const attrs = `data-i="${i}" data-t="${item.t}"${clip ? ` clip-path="url(#${clip})"` : ""}`;
-    return `<g ${attrs}${item.t === "text" ? ` data-text="${esc(item.text)}"` : ""}>${body}</g>`;
+    let out = `<g ${attrs}${item.t === "text" ? ` data-text="${esc(item.text)}"` : ""}>${body}</g>`;
+    // Rounded overflow clips around the item, the outermost first.
+    for (const shape of [...(item.rclip ?? [])].reverse()) {
+      out = `<g clip-path="url(#${this.roundedClip(shape)})">${out}</g>`;
+    }
+    return out;
+  }
+
+  /// The id of a clip path for a rounded clip `[x, y, w, h]` followed by
+  /// each corner's horizontal and vertical radius, top left first.
+  roundedClip(shape) {
+    const key = `r${shape.join(",")}`;
+    let id = this.clips.get(key);
+    if (!id) {
+      id = `${this.prefix}c${this.clips.size}`;
+      this.clips.set(key, id);
+      const [x, y, w, h, ...radii] = shape;
+      this.defs.push(`<clipPath id="${id}"><path d="${ellipticRect(x, y, w, h, radii)}"/></clipPath>`);
+    }
+    return id;
   }
 
   /// The id of a clip path for `bounds`, or none when the item lies inside it.
@@ -85,7 +104,9 @@ class Context {
     return id;
   }
 
-  fill(fill) {
+  /// The paint for `fill`. A gradient spans `bounds` when given, else the
+  /// box of the shape it fills.
+  fill(fill, bounds) {
     if (!fill) return "none";
     if (fill.type === "solid" || fill.type === "pattern") return fill.color;
     if (fill.type === "linear") {
@@ -97,9 +118,16 @@ class Context {
       const stops = fill.stops
         .map(([color, at]) => `<stop offset="${at}" stop-color="${color}"/>`)
         .join("");
-      this.defs.push(
-        `<linearGradient id="${id}" x1="${0.5 - dx}" y1="${0.5 - dy}" x2="${0.5 + dx}" y2="${0.5 + dy}">${stops}</linearGradient>`,
-      );
+      if (bounds) {
+        const [x, y, w, h] = bounds;
+        this.defs.push(
+          `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${x + w * (0.5 - dx)}" y1="${y + h * (0.5 - dy)}" x2="${x + w * (0.5 + dx)}" y2="${y + h * (0.5 + dy)}">${stops}</linearGradient>`,
+        );
+      } else {
+        this.defs.push(
+          `<linearGradient id="${id}" x1="${0.5 - dx}" y1="${0.5 - dy}" x2="${0.5 + dx}" y2="${0.5 + dy}">${stops}</linearGradient>`,
+        );
+      }
       return `url(#${id})`;
     }
     return "none";
@@ -142,7 +170,8 @@ class Context {
   }
 
   path(item) {
-    return `<path d="${item.d}" fill="${this.fill(item.fill)}"/>`;
+    const rule = item.rule ? ` fill-rule="${item.rule}"` : "";
+    return `<path d="${item.d}" fill="${this.fill(item.fill, item.gb)}"${rule}/>`;
   }
 
   underline(item) {
@@ -271,6 +300,27 @@ function roundedRect(x, y, w, h, radii = [0, 0, 0, 0]) {
     (bl ? `A${bl} ${bl} 0 0 1 ${x} ${y + h - bl}` : "") +
     `V${y + tl}` +
     (tl ? `A${tl} ${tl} 0 0 1 ${x + tl} ${y}` : "") +
+    "Z"
+  );
+}
+
+/// A rectangle whose corners are quarter ellipses, with radii `[top left x,
+/// top left y, top right x, top right y, bottom right x, bottom right y,
+/// bottom left x, bottom left y]`, as path data.
+function ellipticRect(x, y, w, h, radii) {
+  if (w <= 0 || h <= 0) return "";
+  const [tlx, tly, trx, try_, brx, bry, blx, bly] = radii.map((r, ix) =>
+    Math.min(r, (ix % 2 === 0 ? w : h) / 2),
+  );
+  return (
+    `M${x + tlx} ${y}H${x + w - trx}` +
+    (trx && try_ ? `A${trx} ${try_} 0 0 1 ${x + w} ${y + try_}` : "") +
+    `V${y + h - bry}` +
+    (brx && bry ? `A${brx} ${bry} 0 0 1 ${x + w - brx} ${y + h}` : "") +
+    `H${x + blx}` +
+    (blx && bly ? `A${blx} ${bly} 0 0 1 ${x} ${y + h - bly}` : "") +
+    `V${y + tly}` +
+    (tlx && tly ? `A${tlx} ${tly} 0 0 1 ${x + tlx} ${y}` : "") +
     "Z"
   );
 }

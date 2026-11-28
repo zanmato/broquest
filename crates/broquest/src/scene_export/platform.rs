@@ -280,7 +280,7 @@ impl Platform for ExportPlatform {
         self.inner.show_system_notification(notification)
     }
 
-    fn dismiss_system_notification(&self, tag: &str) {
+    fn dismiss_system_notification(&self, tag: &str) -> gpui::Task<()> {
         self.inner.dismiss_system_notification(tag)
     }
 

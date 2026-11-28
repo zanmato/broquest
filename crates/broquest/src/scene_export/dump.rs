@@ -4,13 +4,13 @@
 //! painting order: each is a rectangle, shadow, path, underline, text run,
 //! icon or image, clipped to the rectangle in its `clip`.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::Context as _;
 use gpui::{
-    AtlasKey, Background, Bounds, Corners, Edges, Hsla, Pixels, Point, Rgba, ScaledPixels, Scene,
-    Size, decode_layer_tile,
+    AtlasKey, Background, Bounds, Corners, Edges, Hsla, PaintedPath, PathCurve, PathTile, Pixels,
+    Point, PrimitiveBatch, Rgba, ScaledPixels, Scene, Size, decode_layer_tile,
 };
 use serde_json::{Value, json};
 
@@ -92,32 +92,29 @@ impl Dump<'_> {
         clip: Option<Bounds<ScaledPixels>>,
         items: &mut Vec<Item>,
     ) {
-        let mut push = |order: u32, rank: u8, value: Option<Value>| {
+        let mut push = |order: (u32, u32), rank: u8, value: Option<Value>| {
             if let Some(value) = value {
-                items.push(Item {
-                    order: (order, 0),
-                    rank,
-                    value,
-                });
+                items.push(Item { order, rank, value });
             }
         };
         for shadow in &scene.shadows {
-            let value = self.with_clip(
-                json!({
-                    "t": "shadow",
-                    "b": self.bounds(shadow.bounds, offset),
-                    "r": self.corners(shadow.corner_radii),
-                    "blur": self.px(shadow.blur_radius),
-                    "color": color(shadow.color),
-                    "inset": shadow.inset != 0,
-                    "eb": self.bounds(shadow.element_bounds, offset),
-                    "er": self.corners(shadow.element_corner_radii),
-                }),
-                shadow.content_mask.bounds,
-                offset,
-                clip,
-            );
-            push(shadow.order, 0, Some(value));
+            // gpui keeps the shadow's own shape apart: `bounds` is only where
+            // a drop shadow's blur can reach, and for an inset shadow it is
+            // the element the shape is a hole in.
+            let mut value = json!({
+                "t": "shadow",
+                "b": self.bounds(shadow.shape_bounds, offset),
+                "r": self.corners(shadow.shape_corner_radii),
+                "blur": self.px(shadow.blur_radius),
+                "color": color(shadow.color),
+                "inset": shadow.inset.as_bool(),
+            });
+            if shadow.inset.as_bool() {
+                value["eb"] = self.bounds(shadow.bounds, offset);
+                value["er"] = self.corners(shadow.corner_radii);
+            }
+            let value = self.with_clip(value, shadow.content_mask.bounds, offset, clip);
+            push((shadow.order, 0), 0, Some(value));
         }
         for quad in &scene.quads {
             let fill = background(&quad.background);
@@ -139,29 +136,12 @@ impl Dump<'_> {
                 });
             }
             let value = self.with_clip(value, quad.content_mask.bounds, offset, clip);
-            push(quad.order, 1, Some(value));
+            push((quad.order, 0), 1, Some(value));
         }
-        for path in &scene.paths {
-            let mut d = String::new();
-            for triangle in path.vertices.chunks_exact(3) {
-                for (ix, vertex) in triangle.iter().enumerate() {
-                    let p = vertex.xy_position + offset;
-                    let command = if ix == 0 { 'M' } else { 'L' };
-                    d.push_str(&format!(
-                        "{command}{} {}",
-                        round(p.x.0 / self.scale),
-                        round(p.y.0 / self.scale)
-                    ));
-                }
-                d.push('Z');
+        for (path, order) in scene.paths.iter().zip(path_orders(scene)) {
+            for value in self.path(path, offset, clip) {
+                push(order, PATH_RANK, Some(value));
             }
-            let value = self.with_clip(
-                json!({ "t": "path", "d": d, "fill": background(&path.color) }),
-                path.content_mask.bounds,
-                offset,
-                clip,
-            );
-            push(path.order, 2, Some(value));
         }
         for underline in &scene.underlines {
             let value = self.with_clip(
@@ -170,14 +150,13 @@ impl Dump<'_> {
                     "b": self.bounds(underline.bounds, offset),
                     "color": color(underline.color),
                     "thickness": self.px(underline.thickness),
-                    // `PaddedBool32` keeps its value private; its debug form shows it.
-                    "wavy": format!("{:?}", underline.wavy).contains('1'),
+                    "wavy": underline.wavy.as_bool(),
                 }),
                 underline.content_mask.bounds,
                 offset,
                 clip,
             );
-            push(underline.order, 3, Some(value));
+            push((underline.order, 0), 3, Some(value));
         }
         for sprite in &scene.monochrome_sprites {
             let value = self.mono_sprite(
@@ -188,7 +167,7 @@ impl Dump<'_> {
                 offset,
                 clip,
             );
-            push(sprite.order, 4, value);
+            push((sprite.order, 0), 4, value);
         }
         for sprite in &scene.subpixel_sprites {
             let value = self.mono_sprite(
@@ -199,7 +178,7 @@ impl Dump<'_> {
                 offset,
                 clip,
             );
-            push(sprite.order, 5, value);
+            push((sprite.order, 0), 5, value);
         }
 
         // Scroll layers are composited as tiles: polychrome sprites whose
@@ -221,8 +200,30 @@ impl Dump<'_> {
                 }
                 continue;
             }
+            if let Some(group) = clip_group(scene, sprite) {
+                let bounds = Bounds {
+                    origin: sprite.bounds.origin + offset,
+                    size: sprite.bounds.size,
+                };
+                let viewport = match clip {
+                    Some(clip) => bounds.intersect(&clip),
+                    None => bounds,
+                };
+                let shape = self.rounded_clip(bounds, sprite.corner_radii, group);
+                let mut content = Vec::new();
+                self.scene(group, offset, Some(viewport), &mut content);
+                content.sort_by_key(|item| (item.order, item.rank));
+                for (ix, mut item) in content.into_iter().enumerate() {
+                    match item.value.get_mut("rclip").and_then(Value::as_array_mut) {
+                        Some(shapes) => shapes.insert(0, shape.clone()),
+                        None => item.value["rclip"] = json!([shape.clone()]),
+                    }
+                    push((sprite.order, ix as u32), 6, Some(item.value));
+                }
+                continue;
+            }
             let value = self.poly_sprite(sprite, offset, clip);
-            push(sprite.order, 6, value);
+            push((sprite.order, 0), 6, value);
         }
         for frame in &scene.layers.frames {
             let Some(tiles) = layer_tiles.get(&frame.key.0) else {
@@ -404,6 +405,141 @@ impl Dump<'_> {
             .find(|((font_id, _), text)| *font_id == font && text.as_str() == " ")
             .and_then(|(key, _)| self.recorder.advances.get(key))
             .copied()
+    }
+
+    /// `path` as path items. gpui keeps only the tiles a path's curves were
+    /// binned into, each listing every curve that passes near it, so the
+    /// outline is put back together from those lists. Tiles wholly outside
+    /// the path's mask are dropped while painting, and with them any curve
+    /// only they listed. Such a path comes out tile by tile instead, each
+    /// tile filled as the shader fills it.
+    fn path(
+        &self,
+        path: &PaintedPath,
+        offset: Point<ScaledPixels>,
+        clip: Option<Bounds<ScaledPixels>>,
+    ) -> Vec<Value> {
+        let mut paints = Vec::new();
+        let mut curves = Vec::new();
+        let mut tiles = Vec::new();
+        path.append_to(&mut paints, &mut curves, &mut tiles);
+        let Some(paint) = paints.first() else {
+            return Vec::new();
+        };
+        let Some(fill) = background(&paint.color) else {
+            return Vec::new();
+        };
+        let even_odd = paint.even_odd.as_bool();
+        let point = |p: Point<f32>| {
+            (
+                round((p.x + offset.x.0) / self.scale),
+                round((p.y + offset.y.0) / self.scale),
+            )
+        };
+        let item = |d: String, mask: Bounds<ScaledPixels>| {
+            let mut value = json!({
+                "t": "path",
+                "d": d,
+                "fill": fill,
+                "gb": self.bounds(paint.bounds, offset),
+            });
+            if even_odd {
+                value["rule"] = json!("evenodd");
+            }
+            self.with_clip(value, mask, offset, clip)
+        };
+        let mask = paint.content_mask.bounds;
+        if let Some(contours) = closed_contours(&curves, &tiles) {
+            let mut d = String::new();
+            for contour in contours {
+                for (ix, curve) in contour.iter().enumerate() {
+                    if ix == 0 {
+                        let (x, y) = point(curve.start);
+                        d.push_str(&format!("M{x} {y}"));
+                    }
+                    let (cx, cy) = point(curve.control);
+                    let (x, y) = point(curve.end);
+                    d.push_str(&format!("Q{cx} {cy} {x} {y}"));
+                }
+                d.push('Z');
+            }
+            return vec![item(d, mask)];
+        }
+
+        let mut values = Vec::new();
+        let mut solid = String::new();
+        for tile in &tiles {
+            let bounds = tile_bounds(tile);
+            if bounds.intersect(&mask).is_empty() {
+                continue;
+            }
+            let start = tile.curve_start as usize;
+            let listed = curves
+                .get(start..start + tile.curve_count as usize)
+                .unwrap_or_default();
+            if listed.is_empty() {
+                if fills(tile.backdrop, even_odd) {
+                    solid.push_str(&rect_path(
+                        point(tile.top_left),
+                        point(tile.bottom_right),
+                        1,
+                    ));
+                }
+                continue;
+            }
+            values.push(item(
+                tile_fill(tile, listed, even_odd, &point),
+                bounds.intersect(&mask),
+            ));
+        }
+        if !solid.is_empty() {
+            values.push(item(solid, mask));
+        }
+        values
+    }
+
+    /// A rounded clip group's shape: its bounds, then each corner's
+    /// horizontal and vertical radius from the top left clockwise.
+    fn rounded_clip(
+        &self,
+        bounds: Bounds<ScaledPixels>,
+        horizontal: Corners<ScaledPixels>,
+        group: &Scene,
+    ) -> Value {
+        // The group's scene carries the vertical radii as the colour of a
+        // frame that is never composited.
+        let vertical = group
+            .layers
+            .frames
+            .iter()
+            .find(|frame| frame.key == CLIP_GEOMETRY_KEY)
+            .map(|frame| {
+                let Rgba { r, g, b, a } = frame.background;
+                [r, g, b, a]
+            })
+            .unwrap_or([
+                horizontal.top_left.0,
+                horizontal.top_right.0,
+                horizontal.bottom_right.0,
+                horizontal.bottom_left.0,
+            ]);
+        let horizontal = [
+            horizontal.top_left.0,
+            horizontal.top_right.0,
+            horizontal.bottom_right.0,
+            horizontal.bottom_left.0,
+        ];
+        let mut shape = vec![
+            self.px(bounds.origin.x),
+            self.px(bounds.origin.y),
+            self.px(bounds.size.width),
+            self.px(bounds.size.height),
+        ];
+        for (x, y) in horizontal.into_iter().zip(vertical) {
+            shape.push(round(x / self.scale));
+            shape.push(round(y / self.scale));
+        }
+        json!(shape)
     }
 
     fn with_clip(
@@ -678,5 +814,476 @@ fn background(background: &Background) -> Option<Value> {
             let solid = hsla(&value["solid"])?;
             Some(json!({ "type": "pattern", "color": color(solid) }))
         }
+    }
+}
+
+/// gpui sorts primitives of one draw order by kind, paths after shadows and
+/// quads.
+const PATH_RANK: u8 = 2;
+
+/// Where each of `scene`'s paths sorts among the other items. gpui keeps a
+/// path's draw order to itself, but hands the primitives out in drawing
+/// order, so a path sorts right after the last primitive drawn before it.
+fn path_orders(scene: &Scene) -> Vec<(u32, u32)> {
+    let mut orders = Vec::with_capacity(scene.paths.len());
+    let mut before: Option<(u32, u8)> = None;
+    let last = |order: Option<u32>, rank: u8| order.map(|order| (order, rank));
+    for batch in scene.batches() {
+        let drawn = match batch {
+            PrimitiveBatch::Paths(range) => {
+                // A primitive of the same order sorts before a path only
+                // when its kind does, so after one of a later kind the
+                // path's order is greater.
+                let order = match before {
+                    Some((order, rank)) if rank < PATH_RANK => (order, 0),
+                    Some((order, _)) => (order, 1),
+                    None => (0, 0),
+                };
+                orders.extend(range.map(|_| order));
+                continue;
+            }
+            PrimitiveBatch::Shadows(range) => {
+                last(scene.shadows.get(range.end - 1).map(|item| item.order), 0)
+            }
+            PrimitiveBatch::Quads(range) => {
+                last(scene.quads.get(range.end - 1).map(|item| item.order), 1)
+            }
+            PrimitiveBatch::Underlines(range) => last(
+                scene.underlines.get(range.end - 1).map(|item| item.order),
+                3,
+            ),
+            PrimitiveBatch::MonochromeSprites { range, .. } => last(
+                scene
+                    .monochrome_sprites
+                    .get(range.end - 1)
+                    .map(|item| item.order),
+                4,
+            ),
+            PrimitiveBatch::SubpixelSprites { range, .. } => last(
+                scene
+                    .subpixel_sprites
+                    .get(range.end - 1)
+                    .map(|item| item.order),
+                5,
+            ),
+            PrimitiveBatch::PolychromeSprites { range, .. } => last(
+                scene
+                    .polychrome_sprites
+                    .get(range.end - 1)
+                    .map(|item| item.order),
+                6,
+            ),
+            // Not exported, so nothing sorts against them.
+            PrimitiveBatch::Surfaces(_) | PrimitiveBatch::NativeViews(_) => None,
+        };
+        if drawn.is_some() {
+            before = drawn;
+        }
+    }
+    // Every path is in a batch, but a scene cut short must not lose any.
+    orders.resize(
+        scene.paths.len(),
+        before.map_or((0, 0), |(order, _)| (order, 1)),
+    );
+    orders
+}
+
+/// A quadratic curve of a path in the direction the path runs.
+struct DirectedCurve {
+    start: Point<f32>,
+    control: Point<f32>,
+    end: Point<f32>,
+}
+
+/// gpui stores each curve running downward, as `a t² + b t + p0`, with
+/// `sign` telling whether the path runs that way.
+fn directed(curve: &PathCurve) -> DirectedCurve {
+    let control = Point::new(curve.p0.x + curve.b.x / 2., curve.p0.y + curve.b.y / 2.);
+    if curve.sign >= 0. {
+        DirectedCurve {
+            start: curve.p0,
+            control,
+            end: curve.p1,
+        }
+    } else {
+        DirectedCurve {
+            start: curve.p1,
+            control,
+            end: curve.p0,
+        }
+    }
+}
+
+type CurveKey = [u32; 9];
+
+fn curve_key(curve: &PathCurve) -> CurveKey {
+    [
+        curve.p0.x.to_bits(),
+        curve.p0.y.to_bits(),
+        curve.p1.x.to_bits(),
+        curve.p1.y.to_bits(),
+        curve.a.x.to_bits(),
+        curve.a.y.to_bits(),
+        curve.b.x.to_bits(),
+        curve.b.y.to_bits(),
+        curve.sign.to_bits(),
+    ]
+}
+
+fn point_key(point: Point<f32>) -> (u32, u32) {
+    (point.x.to_bits(), point.y.to_bits())
+}
+
+/// The path's closed contours, from the curves its tiles list, or none
+/// when they do not close, because tiles listing some curves were dropped.
+///
+/// A curve is listed by every tile it passes near, so the tiles' lists hold
+/// copies of it. A path can also hold the same curve more than once, which
+/// then shows as that many copies in one tile's list.
+fn closed_contours(curves: &[PathCurve], tiles: &[PathTile]) -> Option<Vec<Vec<DirectedCurve>>> {
+    let mut copies: HashMap<CurveKey, (usize, usize)> = HashMap::new();
+    let mut in_tile: HashMap<CurveKey, usize> = HashMap::new();
+    for tile in tiles {
+        in_tile.clear();
+        let start = tile.curve_start as usize;
+        let listed = curves.get(start..start + tile.curve_count as usize)?;
+        for (ix, curve) in listed.iter().enumerate() {
+            let key = curve_key(curve);
+            let count = in_tile.entry(key).or_default();
+            *count += 1;
+            let entry = copies.entry(key).or_insert((start + ix, 0));
+            entry.1 = entry.1.max(*count);
+        }
+    }
+    let mut pieces: Vec<DirectedCurve> = Vec::new();
+    let mut keys: Vec<(usize, CurveKey)> = copies
+        .iter()
+        .map(|(key, (first, _))| (*first, *key))
+        .collect();
+    // In the order the tiles list them, so a snapshot is the same each time.
+    keys.sort_unstable();
+    for (first, key) in keys {
+        let count = copies.get(&key).map_or(0, |(_, count)| *count);
+        let curve = curves.get(first)?;
+        pieces.extend((0..count).map(|_| directed(curve)));
+    }
+    if pieces.is_empty() {
+        return None;
+    }
+
+    let mut starting_at: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
+    for (ix, piece) in pieces.iter().enumerate().rev() {
+        starting_at
+            .entry(point_key(piece.start))
+            .or_default()
+            .push(ix);
+    }
+    let mut used = vec![false; pieces.len()];
+    let mut contours = Vec::new();
+    for first in 0..pieces.len() {
+        if used[first] {
+            continue;
+        }
+        let origin = point_key(pieces[first].start);
+        let mut contour = Vec::new();
+        let mut current = Some(first);
+        while let Some(ix) = current {
+            used[ix] = true;
+            contour.push(ix);
+            let end = point_key(pieces[ix].end);
+            if end == origin {
+                break;
+            }
+            current = starting_at.get_mut(&end).and_then(|starts| {
+                while let Some(next) = starts.pop() {
+                    if !used[next] {
+                        return Some(next);
+                    }
+                }
+                None
+            });
+            current?;
+        }
+        contours.push(contour);
+    }
+
+    let mut pieces: Vec<Option<DirectedCurve>> = pieces.into_iter().map(Some).collect();
+    Some(
+        contours
+            .into_iter()
+            .map(|contour| {
+                contour
+                    .into_iter()
+                    .filter_map(|ix| pieces.get_mut(ix).and_then(Option::take))
+                    .collect()
+            })
+            .collect(),
+    )
+}
+
+fn tile_bounds(tile: &PathTile) -> Bounds<ScaledPixels> {
+    Bounds::from_corners(
+        Point::new(ScaledPixels(tile.top_left.x), ScaledPixels(tile.top_left.y)),
+        Point::new(
+            ScaledPixels(tile.bottom_right.x),
+            ScaledPixels(tile.bottom_right.y),
+        ),
+    )
+}
+
+fn fills(winding: i32, even_odd: bool) -> bool {
+    if even_odd {
+        winding % 2 != 0
+    } else {
+        winding != 0
+    }
+}
+
+/// A rectangle as path data, `times` times over, turning one way for a
+/// positive count and the other for a negative one. Every region the tile
+/// fills are made of turns the same way, so their windings add up.
+fn rect_path(top_left: (f32, f32), bottom_right: (f32, f32), times: i32) -> String {
+    let (left, top) = top_left;
+    let (right, bottom) = bottom_right;
+    let once = if times >= 0 {
+        format!("M{left} {top}L{left} {bottom}L{right} {bottom}L{right} {top}Z")
+    } else {
+        format!("M{left} {top}L{right} {top}L{right} {bottom}L{left} {bottom}Z")
+    };
+    once.repeat(times.unsigned_abs() as usize)
+}
+
+/// What `tile` fills, as path data to be clipped to the tile.
+///
+/// The shader takes a pixel's winding along a leftward ray as the tile's
+/// backdrop, plus the sign of every listed curve that crosses the pixel's
+/// row to its left, less a correction for each listed end point left of the
+/// tile's reference corner: its step, for a pixel at or below the end
+/// point, minus its step for a reference at or below it. Each of those
+/// terms is a region with a winding of one (right of a curve within its
+/// rows, everything at or below a row), so the tile is that sum of regions,
+/// and a fill rule over the sum fills what the shader fills.
+fn tile_fill(
+    tile: &PathTile,
+    listed: &[PathCurve],
+    even_odd: bool,
+    point: &impl Fn(Point<f32>) -> (f32, f32),
+) -> String {
+    let mut left = tile.top_left.x;
+    let mut right = tile.bottom_right.x;
+    let mut bottom = tile.bottom_right.y;
+    for curve in listed {
+        left = left.min(curve.p0.x).min(curve.p1.x);
+        right = right.max(curve.p0.x).max(curve.p1.x);
+        bottom = bottom.max(curve.p1.y);
+    }
+    // Past every curve and the tile, so no region's own edge falls inside.
+    let (left, right, bottom, top) = (left - 1., right + 1., bottom + 1., tile.top_left.y - 1.);
+
+    let mut d = String::new();
+    let mut constant = tile.backdrop;
+    for curve in listed {
+        let sign = if curve.sign >= 0. { 1 } else { -1 };
+        let (x0, y0) = point(curve.p0);
+        let (x1, y1) = point(curve.p1);
+        let control = point(Point::new(
+            curve.p0.x + curve.b.x / 2.,
+            curve.p0.y + curve.b.y / 2.,
+        ));
+        let (edge, _) = point(Point::new(right, 0.));
+        if y1 > y0 {
+            d.push_str(&if sign > 0 {
+                format!(
+                    "M{x0} {y0}Q{} {} {x1} {y1}L{edge} {y1}L{edge} {y0}Z",
+                    control.0, control.1
+                )
+            } else {
+                format!(
+                    "M{x0} {y0}L{edge} {y0}L{edge} {y1}L{x1} {y1}Q{} {} {x0} {y0}Z",
+                    control.0, control.1
+                )
+            });
+        }
+        for (endpoint, step) in [(curve.p0, sign), (curve.p1, -sign)] {
+            if endpoint.x <= tile.reference.x {
+                if endpoint.y <= tile.reference.y {
+                    constant += step;
+                }
+                d.push_str(&rect_path(
+                    point(Point::new(left, endpoint.y)),
+                    point(Point::new(right, bottom)),
+                    -step,
+                ));
+            }
+        }
+    }
+    let constant = if even_odd { constant % 2 } else { constant };
+    d.push_str(&rect_path(
+        point(Point::new(left, top)),
+        point(Point::new(right, bottom)),
+        constant,
+    ));
+    d
+}
+
+/// gpui-fast composites a rounded overflow clip as a polychrome sprite
+/// whose texture index, from this base, names the frame holding the
+/// clipped content's own scene.
+const CLIP_TEXTURE_BASE: u32 = 0xF100_0000;
+/// Where the keys of those frames start.
+const CLIP_FRAME_BASE: u32 = 0x0100_0000;
+/// The key of the frame in a clip group's scene that carries its shape.
+const CLIP_GEOMETRY_KEY: gpui::LayerKey = gpui::LayerKey(u32::MAX);
+
+/// The scene of the rounded clip group `sprite` composites, if it is one.
+fn clip_group<'a>(scene: &'a Scene, sprite: &gpui::PolychromeSprite) -> Option<&'a Scene> {
+    let texture = sprite.tile.texture_id;
+    if texture.kind != gpui::AtlasTextureKind::Polychrome || texture.index < CLIP_TEXTURE_BASE {
+        return None;
+    }
+    let key = gpui::LayerKey(CLIP_FRAME_BASE + (texture.index - CLIP_TEXTURE_BASE));
+    scene
+        .layers
+        .frames
+        .iter()
+        .find(|frame| frame.key == key && frame.tile_size == 0)
+        .and_then(|frame| frame.content.scene())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{ContentMask, PathBuilder, px};
+
+    fn square(left: f32, top: f32, side: f32, mask: Bounds<Pixels>) -> PaintedPath {
+        let mut builder = PathBuilder::fill();
+        builder.move_to(Point::new(px(left), px(top)));
+        builder.line_to(Point::new(px(left + side), px(top)));
+        builder.line_to(Point::new(px(left + side), px(top + side)));
+        builder.line_to(Point::new(px(left), px(top + side)));
+        builder.close();
+        let path = builder.build().expect("a square builds");
+        PaintedPath::new(path, 1., ContentMask { bounds: mask }, gpui::black().into())
+    }
+
+    fn mask(left: f32, top: f32, width: f32, height: f32) -> Bounds<Pixels> {
+        Bounds::new(
+            Point::new(px(left), px(top)),
+            gpui::size(px(width), px(height)),
+        )
+    }
+
+    fn parts(path: &PaintedPath) -> (Vec<PathCurve>, Vec<PathTile>) {
+        let mut paints = Vec::new();
+        let mut curves = Vec::new();
+        let mut tiles = Vec::new();
+        path.append_to(&mut paints, &mut curves, &mut tiles);
+        (curves, tiles)
+    }
+
+    /// The winding of path data made of straight edges at `point`, counting
+    /// crossings of a rightward ray. A `Q` here always has its control on
+    /// the line, so it counts as one.
+    fn winding(d: &str, point: (f32, f32)) -> i32 {
+        let mut numbers = Vec::new();
+        let mut commands = Vec::new();
+        let mut current = String::new();
+        let flush = |current: &mut String, numbers: &mut Vec<f32>| {
+            if !current.is_empty() {
+                numbers.push(current.parse::<f32>().expect("a number"));
+                current.clear();
+            }
+        };
+        for ch in d.chars() {
+            match ch {
+                'M' | 'L' | 'Q' | 'Z' => {
+                    flush(&mut current, &mut numbers);
+                    commands.push((ch, numbers.len()));
+                }
+                ' ' => flush(&mut current, &mut numbers),
+                _ => current.push(ch),
+            }
+        }
+        flush(&mut current, &mut numbers);
+        let mut edges = Vec::new();
+        let (mut start, mut at) = ((0., 0.), (0., 0.));
+        for (command, ix) in commands {
+            let end = match command {
+                'M' => {
+                    start = (numbers[ix], numbers[ix + 1]);
+                    at = start;
+                    continue;
+                }
+                'L' => (numbers[ix], numbers[ix + 1]),
+                'Q' => (numbers[ix + 2], numbers[ix + 3]),
+                _ => start,
+            };
+            edges.push((at, end));
+            at = end;
+        }
+        let mut total = 0;
+        for ((x0, y0), (x1, y1)) in edges {
+            let crosses_down = y0 <= point.1 && point.1 < y1;
+            let crosses_up = y1 <= point.1 && point.1 < y0;
+            if crosses_down || crosses_up {
+                let x = x0 + (point.1 - y0) / (y1 - y0) * (x1 - x0);
+                if x > point.0 {
+                    total += if crosses_down { 1 } else { -1 };
+                }
+            }
+        }
+        total
+    }
+
+    #[test]
+    fn a_whole_path_comes_back_as_its_closed_outline() {
+        let path = square(10., 10., 40., mask(0., 0., 200., 200.));
+        let (curves, tiles) = parts(&path);
+        let contours = closed_contours(&curves, &tiles).expect("the outline closes");
+        assert_eq!(contours.len(), 1);
+        let mut corners: Vec<(f32, f32)> = contours[0]
+            .iter()
+            .map(|curve| (curve.start.x, curve.start.y))
+            .collect();
+        corners.sort_by(|a, b| a.partial_cmp(b).expect("no NaN"));
+        corners.dedup();
+        assert_eq!(
+            corners,
+            vec![(10., 10.), (10., 50.), (50., 10.), (50., 50.)]
+        );
+    }
+
+    #[test]
+    fn a_path_cut_by_its_mask_fills_each_tile_as_the_shader_does() {
+        // Tiles past the mask are dropped, and the square's far edges with them.
+        let path = square(10., 10., 400., mask(0., 0., 60., 60.));
+        let (curves, tiles) = parts(&path);
+        assert!(closed_contours(&curves, &tiles).is_none());
+
+        let point = |p: Point<f32>| (p.x, p.y);
+        let mut checked = 0;
+        for tile in &tiles {
+            let start = tile.curve_start as usize;
+            let listed = &curves[start..start + tile.curve_count as usize];
+            let bounds = tile_bounds(tile);
+            for y in (bounds.top().0 as i32..bounds.bottom().0 as i32).step_by(3) {
+                for x in (bounds.left().0 as i32..bounds.right().0 as i32).step_by(3) {
+                    let center = (x as f32 + 0.5, y as f32 + 0.5);
+                    if center.0 > 60. || center.1 > 60. {
+                        continue;
+                    }
+                    let inside =
+                        (10. ..410.).contains(&center.0) && (10. ..410.).contains(&center.1);
+                    let filled = if listed.is_empty() {
+                        fills(tile.backdrop, false)
+                    } else {
+                        winding(&tile_fill(tile, listed, false, &point), center) != 0
+                    };
+                    assert_eq!(filled, inside, "at {center:?}");
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 100);
     }
 }
