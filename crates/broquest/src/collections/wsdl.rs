@@ -149,6 +149,7 @@ fn convert_import_output(output: wsdl::WsdlImportOutput) -> ImportResult {
             name: "Default".to_string(),
             variables,
         },
+        auth: None,
         groups,
         requests,
     }

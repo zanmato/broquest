@@ -92,6 +92,9 @@ pub struct CollectionEditor {
     import_select: Entity<SelectState<Vec<ImportKind>>>,
     openapi_spec_input: Entity<InputState>,
     openapi_spec_path: Option<String>,
+    /// Make every request from the OpenAPI import inherit the collection's
+    /// auth, ignoring the spec's per operation security.
+    openapi_inherit_all: bool,
     wsdl_spec_input: Entity<InputState>,
     // Save this collection in Bruno's OpenCollection (YAML) format instead of
     // broquest's native TOML.
@@ -273,6 +276,7 @@ impl CollectionEditor {
             import_select,
             openapi_spec_input,
             openapi_spec_path: None,
+            openapi_inherit_all: false,
             wsdl_spec_input,
             use_opencollection: false,
             require_environment: false,
@@ -489,6 +493,16 @@ impl CollectionEditor {
                                             this.handle_browse_spec_file(window, cx)
                                         })),
                                 ),
+                        )
+                        .child(
+                            Switch::new("openapi-inherit-all")
+                                .small()
+                                .label("All requests inherit the collection's auth")
+                                .checked(self.openapi_inherit_all)
+                                .on_click(cx.listener(|this, checked, _window, cx| {
+                                    this.openapi_inherit_all = *checked;
+                                    cx.notify();
+                                })),
                         )
                     })
                     .when(import_kind == ImportKind::Wsdl, |this| {
@@ -843,7 +857,13 @@ impl CollectionEditor {
                 match self.selected_import(cx) {
                     ImportKind::OpenApi => {
                         if let Some(spec_path_value) = self.openapi_spec_path.clone() {
-                            self.import_from_openapi(&spec_path_value, &current_path, window, cx);
+                            self.import_from_openapi(
+                                &spec_path_value,
+                                &current_path,
+                                self.openapi_inherit_all,
+                                window,
+                                cx,
+                            );
                         }
                         self.reset_import_selection(window, cx);
                     }
@@ -883,6 +903,7 @@ impl CollectionEditor {
     /// triggered, so saving the collection again doesn't re-run the import.
     fn reset_import_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.openapi_spec_path = None;
+        self.openapi_inherit_all = false;
         self.openapi_spec_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
         });
@@ -1061,6 +1082,7 @@ impl CollectionEditor {
         &mut self,
         spec_path: &str,
         collection_path: &str,
+        inherit_all: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1071,6 +1093,7 @@ impl CollectionEditor {
         cx.spawn_in(window, async move |entity, window| {
             match OpenAPIImporter::from_path(&spec_path) {
                 Ok(importer) => {
+                    let importer = importer.inherit_all(inherit_all);
                     match importer.import() {
                         Ok(result) => {
                             // Import is successful, now update the collection manager
@@ -1087,6 +1110,21 @@ impl CollectionEditor {
                                         e
                                     );
                                 }
+
+                                // Secured requests inherit this, so set it
+                                // unless the collection already has auth.
+                                let applied_auth = result.auth.filter(|auth| {
+                                    collection_manager
+                                        .set_collection_auth_if_unset(
+                                            &collection_path,
+                                            auth.clone(),
+                                            cx,
+                                        )
+                                        .inspect_err(|e| {
+                                            tracing::error!("Failed to set collection auth: {}", e)
+                                        })
+                                        .unwrap_or(false)
+                                });
 
                                 // Create groups and requests
                                 for (group_name, requests) in result.groups {
@@ -1137,9 +1175,9 @@ impl CollectionEditor {
                                         );
                                     }
                                 }
-                                Ok::<(), anyhow::Error>(())
+                                Ok::<_, anyhow::Error>(applied_auth)
                             }) {
-                                Ok(()) => {
+                                Ok(applied_auth) => {
                                     window
                                         .update(|window, cx| {
                                             window.push_notification(
@@ -1156,6 +1194,18 @@ impl CollectionEditor {
                                                         window,
                                                         cx,
                                                     );
+                                                    // Saving the editor writes its
+                                                    // auth, so keep it in step.
+                                                    if let Some(auth) = &applied_auth {
+                                                        this.collection_data.collection.auth =
+                                                            Some(auth.clone());
+                                                        this.auth_editor.update(
+                                                            cx,
+                                                            |editor, cx| {
+                                                                editor.set_auth(auth, window, cx);
+                                                            },
+                                                        );
+                                                    }
                                                 })
                                                 .log_err();
                                         })

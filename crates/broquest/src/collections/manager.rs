@@ -5,7 +5,7 @@ use super::types::{
     CollectionMeta, CollectionToml, EnvironmentToml, EnvironmentVariable, RequestToml,
 };
 use crate::app_database::{AppDatabase, CollectionData};
-use crate::domain::{RequestData, ResponseData};
+use crate::domain::{AuthType, RequestData, ResponseData};
 use anyhow::{Context as _, Result};
 use gpui::{App, Context, Entity, EventEmitter, Global, SharedString};
 use std::collections::HashMap;
@@ -1106,6 +1106,29 @@ impl CollectionManager {
         // save_collection emits EnvironmentsChanged + CollectionsChanged.
         self.save_collection(&collection_data, collection_path, cx)?;
         Ok(())
+    }
+
+    /// Give the collection `auth` unless it already has some. Returns whether
+    /// it was set.
+    pub fn set_collection_auth_if_unset(
+        &mut self,
+        collection_path: &str,
+        auth: AuthType,
+        cx: &mut Context<Self>,
+    ) -> Result<bool> {
+        let collection_data = {
+            let Some(collection_info) = self.collections.get_mut(collection_path) else {
+                return Err(anyhow::anyhow!("Collection not found: {}", collection_path));
+            };
+            let current = &mut collection_info.toml.collection.auth;
+            if !matches!(current, None | Some(AuthType::None)) {
+                return Ok(false);
+            }
+            *current = Some(auth);
+            collection_info.toml.clone()
+        };
+        self.save_collection(&collection_data, collection_path, cx)?;
+        Ok(true)
     }
 
     /// Return the global manager entity handle (a cheap clone).

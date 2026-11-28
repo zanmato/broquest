@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 
 - Sticky collection tree
 - Remember the selected environment per collection across restarts
+- OpenAPI import maps the spec's security schemes to the collection's auth,
+  with the credentials in secret environment variables, and secured requests
+  inherit it
+- OpenAPI import option to make every request inherit the collection's auth
 
 ### Changes
 

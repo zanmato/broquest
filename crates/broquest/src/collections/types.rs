@@ -558,6 +558,8 @@ fn create_body_toml(body: &str, body_type: &str) -> Option<RequestBodyToml> {
 /// Result of importing a spec (OpenAPI or WSDL) into a collection.
 pub struct ImportResult {
     pub environment: EnvironmentToml,
+    /// Auth for the collection, used when it has none yet.
+    pub auth: Option<AuthType>,
     pub groups: Vec<(String, Vec<RequestData>)>,
     pub requests: Vec<RequestData>,
 }
