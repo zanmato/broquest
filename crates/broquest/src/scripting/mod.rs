@@ -3,6 +3,7 @@
 mod completion;
 mod editor;
 mod engine;
+mod lint;
 mod recipes;
 mod variable_store;
 

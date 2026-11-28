@@ -749,6 +749,7 @@ impl RequestEditor {
 
         // Update scripts
         self.script_editor.update(cx, |editor, cx| {
+            editor.set_dialect(data.script_dialect);
             editor.set_scripts(
                 data.pre_request_script.as_deref(),
                 data.post_response_script.as_deref(),

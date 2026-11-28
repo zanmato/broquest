@@ -41,6 +41,15 @@ rquickjs = { workspace = true }
 # LLRT modules for buffer, crypto, and URL support
 llrt_modules = { workspace = true }
 
+# Script linting, without running the script
+oxc_allocator = "0.160"
+oxc_ast = "0.160"
+oxc_diagnostics = "0.160"
+oxc_parser = "0.160"
+oxc_semantic = "0.160"
+oxc_span = "0.160"
+oxc_syntax = "0.160"
+
 # URL parsing and highlighting
 tree-sitter-url = { path = "../tree-sitter-url" }
 tree-sitter-xml = { workspace = true }

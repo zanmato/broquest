@@ -17,8 +17,9 @@ use gpui_kit::component::{
 };
 
 use super::completion::{ScriptCompletionProvider, ScriptContext};
-use super::engine::ScriptExecutionService;
+use super::lint::lint_script;
 use super::recipes::RecipePicker;
+use crate::domain::ScriptDialect;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScriptEditorEvent {
@@ -29,6 +30,8 @@ pub enum ScriptEditorEvent {
 pub struct ScriptEditor {
     pre_request_input: Entity<EditorState>,
     post_response_input: Entity<EditorState>,
+    /// The API the scripts use, which decides the globals they can name.
+    dialect: ScriptDialect,
     _subscriptions: Vec<Subscription>,
     _lint_task: Task<()>,
 }
@@ -95,6 +98,7 @@ impl ScriptEditor {
         Self {
             pre_request_input,
             post_response_input,
+            dialect: ScriptDialect::default(),
             _subscriptions: vec![pre_subscription, post_subscription],
             _lint_task: Task::ready(()),
         }
@@ -106,6 +110,7 @@ impl ScriptEditor {
         context: ScriptContext,
         cx: &mut Context<Self>,
     ) {
+        let dialect = self.dialect;
         // Debounce: wait 500ms then run the parse
         self._lint_task = cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -114,10 +119,8 @@ impl ScriptEditor {
 
             let script = cx.read_entity(&input, |input, _cx| input.value().to_string());
 
-            let result = cx
-                .background_spawn(
-                    async move { ScriptExecutionService::check_syntax(&script, context) },
-                )
+            let found = cx
+                .background_spawn(async move { lint_script(&script, context, dialect) })
                 .await;
 
             // Update diagnostics on main thread
@@ -126,17 +129,17 @@ impl ScriptEditor {
                     input.update(cx, |input, _cx| {
                         if let Some(diagnostics) = input.diagnostics_mut() {
                             diagnostics.clear();
-                            if let Err(err) = result {
-                                let severity = if err.is_warning {
+                            for found in found {
+                                let severity = if found.is_warning {
                                     DiagnosticSeverity::Warning
                                 } else {
                                     DiagnosticSeverity::Error
                                 };
                                 diagnostics.push(
                                     Diagnostic::new(
-                                        Position::new(err.line, err.column)
-                                            ..Position::new(err.line, err.column + 1),
-                                        err.message,
+                                        Position::new(found.start.0, found.start.1)
+                                            ..Position::new(found.end.0, found.end.1),
+                                        found.message,
                                     )
                                     .with_severity(severity),
                                 );
@@ -158,6 +161,11 @@ impl ScriptEditor {
                 state.set_folding(settings.folding, window, cx);
             });
         }
+    }
+
+    /// Set the API the scripts use, so the linter knows their globals.
+    pub fn set_dialect(&mut self, dialect: ScriptDialect) {
+        self.dialect = dialect;
     }
 
     pub fn set_scripts(

@@ -12,6 +12,8 @@ All notable changes to this project will be documented in this file.
   with the credentials in secret environment variables, and secured requests
   inherit it
 - OpenAPI import option to make every request inherit the collection's auth
+- The script editor reports every syntax error and warns about names that are
+  not defined, without running the script
 
 ### Changes
 
