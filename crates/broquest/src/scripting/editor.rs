@@ -1,3 +1,5 @@
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use crate::app_settings::AppSettings;
@@ -31,7 +33,8 @@ pub struct ScriptEditor {
     pre_request_input: Entity<EditorState>,
     post_response_input: Entity<EditorState>,
     /// The API the scripts use, which decides the globals they can name.
-    dialect: ScriptDialect,
+    /// Shared with the completion providers.
+    dialect: Rc<Cell<ScriptDialect>>,
     _subscriptions: Vec<Subscription>,
     _lint_task: Task<()>,
 }
@@ -41,6 +44,7 @@ impl EventEmitter<ScriptEditorEvent> for ScriptEditor {}
 impl ScriptEditor {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor_settings = AppSettings::global(cx).settings.editor.clone();
+        let dialect = Rc::new(Cell::new(ScriptDialect::default()));
 
         let pre_request_input = cx.new(|cx| {
             let mut editor = EditorState::new(window, cx)
@@ -48,8 +52,10 @@ impl ScriptEditor {
                 .folding(editor_settings.folding)
                 .show_whitespaces(editor_settings.show_whitespace);
             editor.set_soft_wrap(editor_settings.soft_wrap, window, cx);
-            editor.lsp_mut().completion_provider =
-                Some(ScriptCompletionProvider::new(ScriptContext::PreRequest));
+            editor.lsp_mut().completion_provider = Some(ScriptCompletionProvider::new(
+                ScriptContext::PreRequest,
+                dialect.clone(),
+            ));
             editor
         });
 
@@ -59,8 +65,10 @@ impl ScriptEditor {
                 .folding(editor_settings.folding)
                 .show_whitespaces(editor_settings.show_whitespace);
             editor.set_soft_wrap(editor_settings.soft_wrap, window, cx);
-            editor.lsp_mut().completion_provider =
-                Some(ScriptCompletionProvider::new(ScriptContext::PostResponse));
+            editor.lsp_mut().completion_provider = Some(ScriptCompletionProvider::new(
+                ScriptContext::PostResponse,
+                dialect.clone(),
+            ));
             editor
         });
 
@@ -98,7 +106,7 @@ impl ScriptEditor {
         Self {
             pre_request_input,
             post_response_input,
-            dialect: ScriptDialect::default(),
+            dialect,
             _subscriptions: vec![pre_subscription, post_subscription],
             _lint_task: Task::ready(()),
         }
@@ -110,7 +118,7 @@ impl ScriptEditor {
         context: ScriptContext,
         cx: &mut Context<Self>,
     ) {
-        let dialect = self.dialect;
+        let dialect = self.dialect.get();
         // Debounce: wait 500ms then run the parse
         self._lint_task = cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -163,9 +171,10 @@ impl ScriptEditor {
         }
     }
 
-    /// Set the API the scripts use, so the linter knows their globals.
+    /// Set the API the scripts use, so linting and completion know their
+    /// globals.
     pub fn set_dialect(&mut self, dialect: ScriptDialect) {
-        self.dialect = dialect;
+        self.dialect.set(dialect);
     }
 
     pub fn set_scripts(

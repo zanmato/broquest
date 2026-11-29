@@ -1,4 +1,5 @@
 use super::completion::ScriptContext;
+use super::globals::{GlobalMember, MemberKind, ScriptGlobals};
 use super::variable_store::{NotifyLevel, VariableStore};
 use crate::domain::{KeyValuePair, RequestData, ResponseData, ScriptDialect};
 use anyhow::Result;
@@ -679,40 +680,124 @@ impl ScriptExecutionService {
         Ok(())
     }
 
-    /// Every global name a script of `context` and `dialect` can use,
-    /// read from a context set up as for a real run, prototype chain
-    /// included.
-    pub(crate) fn global_names(
+    /// What a script of `context` and `dialect` can name without declaring
+    /// it, read from a context set up as for a real run. Nothing runs but the
+    /// listing, and getters are not called.
+    pub(crate) fn script_globals(
         &self,
         context: ScriptContext,
         dialect: ScriptDialect,
-    ) -> Result<Vec<String>> {
+    ) -> Result<ScriptGlobals> {
+        // What any context has, so the rest is what broquest adds.
+        let builtin: Vec<String> = Context::full(&self.runtime)?.with(|ctx| {
+            ctx.eval(format!(
+                "(() => {{{GLOBAL_NAMES_PROBE}\nreturn globalNames();}})()"
+            ))
+        })?;
+
         let request = RequestData {
             script_dialect: dialect,
             ..Default::default()
         };
         let ctx = Context::full(&self.runtime)?;
-        ctx.with(|ctx| {
+        let listing: String = ctx.with(|ctx| -> Result<String> {
             self.setup_request_object(ctx.clone(), &request)?;
             if context == ScriptContext::PostResponse {
-                self.setup_response_object(ctx.clone(), &ResponseData::default())?;
+                // Every field set, as the ones a response lacks are left out.
+                let response = ResponseData {
+                    status_code: Some(200),
+                    status_text: Some(String::new()),
+                    latency: Some(std::time::Duration::ZERO),
+                    size: Some(0),
+                    url: Some(String::new()),
+                    ..Default::default()
+                };
+                self.setup_response_object(ctx.clone(), &response)?;
             }
             self.setup_bro_object(ctx.clone(), &VariableStore::new())?;
             self.setup_nodejs_compatibility(ctx.clone())?;
             self.setup_bruno_compat(ctx.clone())?;
             self.setup_dialect(ctx.clone(), &request)?;
-            Ok(ctx.eval(
-                r#"(() => {
-                    const names = new Set();
-                    for (let o = globalThis; o; o = Object.getPrototypeOf(o)) {
-                        for (const name of Object.getOwnPropertyNames(o)) names.add(name);
-                    }
-                    return [...names];
-                })()"#,
-            )?)
-        })
+            let builtin = serde_json::to_string(&builtin)?;
+            Ok(ctx.eval(format!(
+                "(() => {{{GLOBAL_NAMES_PROBE}\n{MEMBERS_PROBE}\nreturn listGlobals({builtin});}})()"
+            ))?)
+        })?;
+        // `[path, name, kind, arity]` per member.
+        type Members = Vec<(String, String, String, u32)>;
+        let (names, members): (Vec<String>, Members) = serde_json::from_str(&listing)?;
+
+        let mut globals = ScriptGlobals {
+            names: names.into_iter().collect(),
+            ..Default::default()
+        };
+        for (path, name, kind, arity) in members {
+            let kind = match kind.as_str() {
+                "function" => MemberKind::Function { arity },
+                "object" => MemberKind::Object,
+                _ => MemberKind::Value,
+            };
+            globals
+                .members
+                .entry(path)
+                .or_default()
+                .push(GlobalMember { name, kind });
+        }
+        Ok(globals)
     }
 }
+
+/// `globalNames()` lists every global, prototype chain included.
+const GLOBAL_NAMES_PROBE: &str = r#"
+function globalNames() {
+  const names = new Set();
+  for (let o = globalThis; o; o = Object.getPrototypeOf(o)) {
+    for (const name of Object.getOwnPropertyNames(o)) names.add(name);
+  }
+  return [...names];
+}
+"#;
+
+/// `listGlobals(builtin)` returns, as JSON, every global and the members of
+/// the globals not in `builtin`, as `[path, name, kind, arity]`. The globals
+/// themselves have the path "". Objects are followed a few levels down.
+const MEMBERS_PROBE: &str = r#"
+function listGlobals(builtin) {
+  const skip = new Set(builtin);
+  const members = [];
+  const describe = (object, name) => {
+    for (let o = object; o; o = Object.getPrototypeOf(o)) {
+      const d = Object.getOwnPropertyDescriptor(o, name);
+      if (d) return d;
+    }
+  };
+  const visit = (path, object, name, depth, seen) => {
+    const d = describe(object, name);
+    // A getter is not called, as it may do anything.
+    if (!d || !('value' in d)) return members.push([path, name, 'value', 0]);
+    const value = d.value;
+    if (typeof value === 'function') members.push([path, name, 'function', value.length]);
+    else if (value !== null && typeof value === 'object') members.push([path, name, 'object', 0]);
+    else return members.push([path, name, 'value', 0]);
+    if (depth >= 3 || value === globalThis || seen.includes(value)) return;
+    const inner = path ? path + '.' + name : name;
+    const names = new Set();
+    for (let o = value; o && o !== Object.prototype && o !== Function.prototype; o = Object.getPrototypeOf(o)) {
+      for (const member of Object.getOwnPropertyNames(o)) names.add(member);
+    }
+    for (const member of names) {
+      if (member.startsWith('__') || member === 'constructor') continue;
+      if (typeof value === 'function' && ['length', 'name', 'prototype'].includes(member)) continue;
+      visit(inner, value, member, depth + 1, [...seen, value]);
+    }
+  };
+  for (const name of globalNames()) {
+    if (skip.has(name) || name.startsWith('__')) continue;
+    visit('', globalThis, name, 0, []);
+  }
+  return JSON.stringify([globalNames(), members]);
+}
+"#;
 
 #[cfg(test)]
 mod tests {

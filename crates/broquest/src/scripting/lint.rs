@@ -5,9 +5,6 @@
 //! script nor a global of the runtime is a warning, since it throws a
 //! ReferenceError when the script runs.
 
-use std::collections::HashSet;
-use std::sync::OnceLock;
-
 use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_diagnostics::{OxcDiagnostic, Severity};
@@ -15,10 +12,9 @@ use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
 use oxc_span::{GetSpan, SourceType, Span};
 use oxc_syntax::operator::UnaryOperator;
-use tracing::error;
 
 use super::completion::ScriptContext;
-use super::engine::ScriptExecutionService;
+use super::globals::script_globals;
 use crate::domain::ScriptDialect;
 
 /// A problem found in a script. Lines and columns are 0 based, and columns
@@ -62,7 +58,7 @@ pub fn lint_script(
         .build(&parsed.program);
     diagnostics.extend(semantic.diagnostics.iter().map(|d| lines.diagnostic(d)));
 
-    if let Some(globals) = known_globals(context, dialect) {
+    if let Some(globals) = script_globals(context, dialect).map(|g| &g.names) {
         let semantic = &semantic.semantic;
         let scoping = semantic.scoping();
         for (name, references) in scoping.root_unresolved_references() {
@@ -91,31 +87,6 @@ pub fn lint_script(
 
     diagnostics.sort_by_key(|d| d.start);
     diagnostics
-}
-
-/// The globals scripts of `context` and `dialect` get, read once from a
-/// runtime set up as for a real run. None when that runtime fails, so names
-/// are not checked rather than all reported.
-fn known_globals(
-    context: ScriptContext,
-    dialect: ScriptDialect,
-) -> Option<&'static HashSet<String>> {
-    static CACHE: [OnceLock<Option<HashSet<String>>>; 4] = [const { OnceLock::new() }; 4];
-    let index = match (context, dialect) {
-        (ScriptContext::PreRequest, ScriptDialect::Broquest) => 0,
-        (ScriptContext::PostResponse, ScriptDialect::Broquest) => 1,
-        (ScriptContext::PreRequest, ScriptDialect::JetBrains) => 2,
-        (ScriptContext::PostResponse, ScriptDialect::JetBrains) => 3,
-    };
-    CACHE[index]
-        .get_or_init(|| {
-            ScriptExecutionService::new()
-                .and_then(|service| service.global_names(context, dialect))
-                .map(HashSet::from_iter)
-                .inspect_err(|e| error!("Failed to read the script globals: {e}"))
-                .ok()
-        })
-        .as_ref()
 }
 
 /// Turns byte offsets into lines and character columns.

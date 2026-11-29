@@ -14,6 +14,9 @@ All notable changes to this project will be documented in this file.
 - OpenAPI import option to make every request inherit the collection's auth
 - The script editor reports every syntax error and warns about names that are
   not defined, without running the script
+- Script completion offers every global and member the script can reach,
+  read from the runtime for its context and dialect, also through variables,
+  and narrows the list as you type
 
 ### Changes
 
