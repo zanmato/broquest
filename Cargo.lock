@@ -1010,7 +1010,7 @@ dependencies = [
 
 [[package]]
 name = "broquest"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "anyhow",
  "async-compat",
@@ -10932,7 +10932,7 @@ dependencies = [
 
 [[package]]
 name = "vsx-themes"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "anyhow",
  "gpui-component",
