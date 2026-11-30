@@ -18,17 +18,17 @@
     "llrt": {
       "flake": false,
       "locked": {
-        "lastModified": 1764663976,
-        "narHash": "sha256-l+GdLqlTa3SIif5ot6xSWF1IMnBfgtO2NpYKSbF9dow=",
+        "lastModified": 1794932536,
+        "narHash": "sha256-3WWeNsc6LUJADhbQQsx5XnhUDYdCBucMHrQe7FoMdsk=",
         "owner": "awslabs",
         "repo": "llrt",
-        "rev": "488ebe1c175df54577db07525490a5dca076538b",
+        "rev": "9fee79db753a70a5ed66a51c5c20e1516a3d435d",
         "type": "github"
       },
       "original": {
         "owner": "awslabs",
         "repo": "llrt",
-        "rev": "488ebe1c175df54577db07525490a5dca076538b",
+        "rev": "9fee79db753a70a5ed66a51c5c20e1516a3d435d",
         "type": "github"
       }
     },

@@ -9,7 +9,7 @@
     # tests take gigabytes, so it is an input of its own. Move this with the
     # submodule. The release workflow fails when the two differ.
     llrt = {
-      url = "github:awslabs/llrt/488ebe1c175df54577db07525490a5dca076538b";
+      url = "github:awslabs/llrt/9fee79db753a70a5ed66a51c5c20e1516a3d435d";
       flake = false;
     };
   };
