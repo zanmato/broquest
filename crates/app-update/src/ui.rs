@@ -42,6 +42,8 @@ pub struct UpdateStrings {
     pub button_updating: SharedString,
     pub updated_notification: SharedString,
     pub up_to_date: SharedString,
+    /// The answer to Check for Updates on an install a package manager owns.
+    pub managed: SharedString,
     pub check_failed: SharedString,
     pub update_failed: SharedString,
 }
@@ -70,6 +72,7 @@ impl Default for UpdateStrings {
             button_updating: "Updating".into(),
             updated_notification: "Updated to {version}. Click to see what's new.".into(),
             up_to_date: "{app} {current} is the latest version.".into(),
+            managed: "{app} was installed with Nix, so update it through Nix.".into(),
             check_failed: "Couldn't check for updates: {error}".into(),
             update_failed: "Couldn't update: {error}".into(),
         }
@@ -104,6 +107,10 @@ pub fn attach<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Vec<Subsc
                 UpdateEvent::Prompt => show_prompt(updater, window, cx),
                 UpdateEvent::UpToDate => {
                     let message = fill(&strings.up_to_date, &[("app", &app), ("current", current)]);
+                    window.push_notification((NotificationType::Info, message), cx);
+                }
+                UpdateEvent::Managed => {
+                    let message = fill(&strings.managed, &[("app", &app)]);
                     window.push_notification((NotificationType::Info, message), cx);
                 }
                 UpdateEvent::CheckFailed(error) => {
@@ -229,10 +236,10 @@ fn open_update_dialog(
     let hint = match method {
         InstallMethod::Replace => None,
         InstallMethod::Deb => Some(fill(&strings.system_package_hint, &values)),
-        InstallMethod::Manual => Some(fill(&strings.manual_hint, &values)),
+        InstallMethod::Managed | InstallMethod::Manual => Some(fill(&strings.manual_hint, &values)),
     };
     let primary = match method {
-        InstallMethod::Manual => strings.open_release_page.clone(),
+        InstallMethod::Managed | InstallMethod::Manual => strings.open_release_page.clone(),
         _ => strings.update_and_restart.clone(),
     };
 

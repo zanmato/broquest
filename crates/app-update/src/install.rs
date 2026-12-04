@@ -22,7 +22,10 @@ pub enum InstallMethod {
     /// A Debian package owns the executable: the release's `.deb` installs
     /// through `pkexec apt-get`, which asks for the user's password.
     Deb,
-    /// Neither: the user is sent to the release page.
+    /// A package manager that cannot take our packages owns the install (a
+    /// Nix store path): it updates the app, so the updater stays quiet.
+    Managed,
+    /// None of the above: the user is sent to the release page.
     Manual,
 }
 
@@ -31,13 +34,25 @@ pub(crate) fn detect(config: &UpdateConfig) -> InstallMethod {
     let Ok(executable) = std::env::current_exe() else {
         return InstallMethod::Manual;
     };
-    if config.portable_asset.is_some() && directory_is_writable(&executable) {
+    if is_nix_store_path(&executable) {
+        InstallMethod::Managed
+    } else if config.portable_asset.is_some() && directory_is_writable(&executable) {
         InstallMethod::Replace
     } else if config.deb_package.is_some() && deb_owns(&executable) {
         InstallMethod::Deb
     } else {
         InstallMethod::Manual
     }
+}
+
+/// Nix keeps every package in a read-only store, `/nix/store` unless the
+/// system moved it, and NixOS, nix-darwin and Home Manager all run it from
+/// there. `NIX_STORE` names a moved store.
+fn is_nix_store_path(executable: &Path) -> bool {
+    let store = std::env::var_os("NIX_STORE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/nix/store"));
+    executable.starts_with(store) || executable.starts_with("/nix/store")
 }
 
 /// Whether the running executable can be swapped in place, which takes
@@ -161,7 +176,9 @@ pub(crate) fn install(
                 .with_context(|| format!("Failed to replace {}", executable.display()))?;
         }
         InstallMethod::Deb => install_deb(&staged)?,
-        InstallMethod::Manual => anyhow::bail!("This install cannot update itself"),
+        InstallMethod::Managed | InstallMethod::Manual => {
+            anyhow::bail!("This install cannot update itself")
+        }
     }
 
     let updates = updates_dir(config)?;
@@ -233,7 +250,9 @@ fn stage(
                 None,
             )
         }
-        InstallMethod::Manual => anyhow::bail!("This install cannot update itself"),
+        InstallMethod::Managed | InstallMethod::Manual => {
+            anyhow::bail!("This install cannot update itself")
+        }
     };
 
     let updates = updates_dir(config)?;
@@ -396,6 +415,15 @@ mod tests {
             b"executable"
         );
         std::fs::remove_dir_all(&directory).expect("remove temp dir");
+    }
+
+    #[test]
+    fn nix_store_installs_are_left_to_nix() {
+        assert!(is_nix_store_path(Path::new(
+            "/nix/store/abc-broquest-0.1.15/bin/broquest"
+        )));
+        assert!(!is_nix_store_path(Path::new("/usr/bin/broquest")));
+        assert!(!is_nix_store_path(Path::new("/home/me/nix/store/broquest")));
     }
 
     #[test]

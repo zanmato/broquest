@@ -9,6 +9,7 @@
 //!   executable swapped for the release's,
 //! - an install a Debian package owns gets the release's `.deb` through
 //!   `pkexec apt-get install`, which asks for the user's password,
+//! - an install in the Nix store is left to Nix: no checks, no prompt,
 //! - anything else is sent to the release page.
 //!
 //! Later checks, once an hour, only show a button in the title bar
@@ -97,6 +98,8 @@ pub enum UpdateEvent {
     Prompt,
     /// A check the user asked for found nothing newer.
     UpToDate,
+    /// A check the user asked for, on an install a package manager owns.
+    Managed,
     /// A check the user asked for failed.
     CheckFailed(SharedString),
 }
@@ -231,6 +234,11 @@ impl Updater {
         cx.spawn(async move |this, cx| {
             let result = smol::unblock(move || {
                 let method = install::detect(&config);
+                // A package manager that owns the install updates it, so
+                // GitHub is not asked at all.
+                if method == InstallMethod::Managed {
+                    return Ok((method, None));
+                }
                 release::latest_newer(&config, config.forced()).map(|found| (method, found))
             })
             .await;
@@ -265,7 +273,9 @@ impl Updater {
         match found {
             None => {
                 self.state = UpdateState::Idle;
-                if kind == CheckKind::Manual {
+                if kind == CheckKind::Manual && self.method == InstallMethod::Managed {
+                    cx.emit(UpdateEvent::Managed);
+                } else if kind == CheckKind::Manual {
                     cx.emit(UpdateEvent::UpToDate);
                 }
             }
