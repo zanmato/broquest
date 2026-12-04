@@ -102,3 +102,4 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 # Enable gpui's test harness (TestAppContext, #[gpui::test]) for unit tests.
 gpui = { workspace = true, features = ["test-support"] }
 brotli = "8"
+tar = "0.4"

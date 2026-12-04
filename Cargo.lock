@@ -1059,6 +1059,7 @@ dependencies = [
  "smallvec",
  "smol",
  "sqlx",
+ "tar",
  "thiserror 1.0.69",
  "tikv-jemallocator",
  "tokio",

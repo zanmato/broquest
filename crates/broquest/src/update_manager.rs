@@ -330,22 +330,11 @@ impl UpdateManager {
             return Err(error.context("Downloaded update failed verification"));
         }
 
-        // A bare executable is copied under the file name of the requested
-        // path, an archive member keeps its full path.
-        let extract_dir = download_dir.join("extracted");
-        self_update::Extract::from_source(&archive_path)
-            .extract_file(&extract_dir, executable_in_asset)?;
-        let extracted = [
-            extract_dir.join(executable_in_asset),
-            extract_dir.join(
-                Path::new(executable_in_asset)
-                    .file_name()
-                    .context("Release executable path has no file name")?,
-            ),
-        ]
-        .into_iter()
-        .find(|path| path.is_file())
-        .context("Downloaded release does not contain the executable")?;
+        let extracted = Self::extract_executable(
+            &archive_path,
+            &download_dir.join("extracted"),
+            executable_in_asset,
+        )?;
 
         if let Some(staged_dir) = staged_binary.parent() {
             std::fs::create_dir_all(staged_dir)?;
@@ -364,6 +353,32 @@ impl UpdateManager {
 
         tracing::info!("Update {} staged", release.version);
         Ok(Some(release.version))
+    }
+
+    /// A bare executable is copied under the file name of the requested path,
+    /// an archive member keeps its full path.
+    fn extract_executable(
+        archive_path: &Path,
+        extract_dir: &Path,
+        executable_in_asset: &str,
+    ) -> anyhow::Result<PathBuf> {
+        // self_update creates the directory only for a bare executable, and
+        // tar refuses to unpack into one that does not exist yet, as it
+        // canonicalizes it to check that every member lands inside.
+        std::fs::create_dir_all(extract_dir)?;
+        self_update::Extract::from_source(archive_path)
+            .extract_file(extract_dir, executable_in_asset)?;
+        [
+            extract_dir.join(executable_in_asset),
+            extract_dir.join(
+                Path::new(executable_in_asset)
+                    .file_name()
+                    .context("Release executable path has no file name")?,
+            ),
+        ]
+        .into_iter()
+        .find(|path| path.is_file())
+        .context("Downloaded release does not contain the executable")
     }
 
     fn download_asset(url: &str, destination: &Path) -> anyhow::Result<()> {
@@ -501,5 +516,46 @@ Pdfw32iU8mDa1Y1lt1/n44v5SxpwEAVjKpuw1FmMPw9GT0oti5Qc/7fZgkKkU5VuX78mPJF1tv5x7q53
         assert!(verify_sha256(&path, "asset", &format!("{digest}  other\n")).is_err());
         assert!(verify_sha256(&path, "asset", &format!("{}  asset\n", "0".repeat(64))).is_err());
         std::fs::remove_file(&path).expect("remove asset");
+    }
+
+    #[test]
+    fn executable_is_extracted_from_a_nested_archive_member() {
+        let directory = std::env::temp_dir().join(format!(
+            "broquest-update-extract-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).expect("create temp dir");
+        let archive_path = directory.join("broquest-macos-arm64.tar.gz");
+        let member = "Broquest.app/Contents/MacOS/Broquest";
+        {
+            let file = std::fs::File::create(&archive_path).expect("create archive");
+            let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+            let mut builder = tar::Builder::new(encoder);
+            let contents = b"executable";
+            let mut header = tar::Header::new_gnu();
+            header.set_size(contents.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, member, &contents[..])
+                .expect("append member");
+            builder
+                .into_inner()
+                .and_then(|encoder| encoder.finish())
+                .expect("finish archive");
+        }
+
+        let extracted = UpdateManager::extract_executable(
+            &archive_path,
+            &directory.join("download").join("extracted"),
+            member,
+        )
+        .expect("extract executable");
+
+        assert_eq!(
+            std::fs::read(extracted).expect("read executable"),
+            b"executable"
+        );
+        std::fs::remove_dir_all(&directory).expect("remove temp dir");
     }
 }
