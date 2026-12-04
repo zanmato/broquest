@@ -29,3 +29,6 @@ cc = "1.2"
 
 [dev-dependencies]
 tree-sitter = "0.26"
+
+[lints]
+workspace = true

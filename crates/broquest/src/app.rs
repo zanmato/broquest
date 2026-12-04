@@ -12,7 +12,7 @@ use gpui_kit::component::{
     h_flex,
     kbd::Kbd,
     menu::AppMenuBar,
-    notification::{Notification, NotificationType},
+    notification::NotificationType,
     v_flex,
 };
 
@@ -31,7 +31,6 @@ use crate::{
     requests::{EditorPanel, OpenTabsPanel},
     result_ext::ResultExt,
     session::{SESSION_KEY, Session},
-    update_manager::{UpdateManager, UpdateState},
 };
 
 /// Corner radius of the sidebar and editor cards. Matches the reference
@@ -54,7 +53,8 @@ actions!(
         OpenCollection,
         OpenSettings,
         ToggleCommandPalette,
-        NewScratchRequest
+        NewScratchRequest,
+        CheckForUpdates
     ]
 );
 
@@ -253,28 +253,7 @@ impl BroquestApp {
 
         subscriptions.push(collection_subscription);
 
-        if let Some(update_manager) = UpdateManager::try_global(cx) {
-            let update_state = update_manager.state.clone();
-            let just_updated = update_manager.updated_from.is_some();
-            subscriptions.push(cx.observe(&update_state, |_, _, cx| cx.notify()));
-            if just_updated {
-                let current = env!("CARGO_PKG_VERSION");
-                window.defer(cx, move |window, cx| {
-                    window.push_notification(
-                        Notification::new()
-                            .message(format!("Updated to v{}, click to view changelog", current))
-                            .with_type(NotificationType::Success)
-                            .on_click(move |_, _, cx| {
-                                cx.open_url(&UpdateManager::changelog_url(&format!(
-                                    "v{}",
-                                    current
-                                )));
-                            }),
-                        cx,
-                    );
-                });
-            }
-        }
+        subscriptions.extend(app_update::attach(window, cx));
 
         // Defer font application so it runs after the theme has been loaded from disk.
         window.defer(cx, |window, cx| {
@@ -859,73 +838,6 @@ impl BroquestApp {
                 cx.notify();
             }))
     }
-
-    /// Offers a newer release: "Update" downloads it, then "Restart" swaps the
-    /// executable and relaunches.
-    fn render_update_button(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        let state = UpdateManager::try_global(cx)?.state.read(cx).clone();
-        let button = Button::new("update").outline().small();
-        match state {
-            UpdateState::UpToDate => None,
-            UpdateState::Available(version) => Some(
-                button
-                    .label("Update")
-                    .tooltip(format!("Download Broquest {version}"))
-                    .on_click(|_, window, cx| {
-                        let download = UpdateManager::download_update(cx);
-                        window
-                            .spawn(cx, async move |cx| {
-                                let Err(error) = download.await else {
-                                    return;
-                                };
-                                tracing::error!("Failed to download update: {error:#}");
-                                cx.update(|window, cx| {
-                                    window.push_notification(
-                                        (
-                                            NotificationType::Error,
-                                            SharedString::from(format!(
-                                                "Failed to download update: {error:#}"
-                                            )),
-                                        ),
-                                        cx,
-                                    );
-                                })
-                                .log_err()
-                                .ok();
-                            })
-                            .detach();
-                    }),
-            ),
-            UpdateState::Manual(version) => Some(
-                button
-                    .label("Update")
-                    .tooltip(format!("Open the Broquest {version} release page"))
-                    .on_click(move |_, _, cx| {
-                        cx.open_url(&UpdateManager::changelog_url(&format!("v{version}")));
-                    }),
-            ),
-            UpdateState::Downloading(_) => Some(button.label("Downloading").loading(true)),
-            UpdateState::Ready(version) => Some(
-                button
-                    .label("Restart")
-                    .tooltip(format!("Restart to update to Broquest {version}"))
-                    .on_click(|_, window, cx| {
-                        if let Err(error) = UpdateManager::apply_pending_update(cx) {
-                            tracing::error!("Failed to apply update: {error:#}");
-                            window.push_notification(
-                                (
-                                    NotificationType::Error,
-                                    SharedString::from(format!(
-                                        "Failed to apply update: {error:#}"
-                                    )),
-                                ),
-                                cx,
-                            );
-                        }
-                    }),
-            ),
-        }
-    }
 }
 
 impl EventEmitter<AppEvent> for BroquestApp {}
@@ -950,6 +862,7 @@ impl Render for BroquestApp {
             .flex()
             .flex_col()
             .on_action(cx.listener(Self::on_quit))
+            .on_action(|_: &CheckForUpdates, _, cx| app_update::check_for_updates(cx))
             .on_action(cx.listener(Self::on_open_new_collection_tab))
             .on_action(cx.listener(Self::on_open_collection_dialog))
             .on_action(cx.listener(Self::on_switch_theme))
@@ -1055,7 +968,7 @@ impl Render for BroquestApp {
                             h_flex()
                                 .items_center()
                                 .gap_2()
-                                .children(self.render_update_button(cx))
+                                .children(app_update::update_button(cx))
                                 .child(self.render_sidebar_toggle(cx)),
                         ),
                 ),
@@ -1200,6 +1113,7 @@ fn build_menu() -> Vec<Menu> {
             name: "Broquest".into(),
             items: vec![
                 MenuItem::action("Settings…", OpenSettings),
+                MenuItem::action("Check for Updates…", CheckForUpdates),
                 MenuItem::separator(),
                 MenuItem::action("Quit Broquest", Quit),
             ],
@@ -1209,6 +1123,7 @@ fn build_menu() -> Vec<Menu> {
         file_items.extend([
             MenuItem::separator(),
             MenuItem::action("Settings", OpenSettings),
+            MenuItem::action("Check for Updates", CheckForUpdates),
             MenuItem::separator(),
             MenuItem::action("Quit", Quit),
         ]);

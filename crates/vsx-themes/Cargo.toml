@@ -1,7 +1,7 @@
 [package]
 name = "vsx-themes"
 version.workspace = true
-edition = "2024"
+edition.workspace = true
 publish = false
 description = "Convert VS Code color themes to gpui-component themes and find them on Open VSX"
 

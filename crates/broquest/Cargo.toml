@@ -1,7 +1,11 @@
 [package]
 name = "broquest"
 version.workspace = true
-edition = "2024"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
 
 [dependencies]
 # Workspace dependencies
@@ -20,9 +24,6 @@ sqlx = { workspace = true }
 smol = { workspace = true }
 dirs = { workspace = true }
 rust-embed = { workspace = true }
-
-# Additional dependencies
-env_logger = { workspace = true }
 
 # HTTP client for AI chat
 reqwest = { workspace = true }
@@ -64,12 +65,8 @@ wsdl = { path = "../wsdl" }
 # VS Code themes from Open VSX, converted (Settings, Appearance)
 vsx-themes = { path = "../vsx-themes" }
 jsonpath-rust = "1.0.4"
-self_update = { version = "0.42", features = [
-  "archive-tar",
-  "compression-flate2",
-] }
-semver = "1.0.27"
-minisign-verify = "0.2.5"
+# Update checks, the update dialog and installing releases
+app-update = { path = "../app-update" }
 sha2 = "0.10"
 hex = "0.4.3"
 flate2 = "1"
@@ -102,4 +99,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 # Enable gpui's test harness (TestAppContext, #[gpui::test]) for unit tests.
 gpui = { workspace = true, features = ["test-support"] }
 brotli = "8"
-tar = "0.4"
+minisign-verify = "0.2.5"
+
+[lints]
+workspace = true

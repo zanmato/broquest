@@ -27,7 +27,7 @@ mod session;
 mod settings;
 mod themes_manager;
 mod ui;
-mod update_manager;
+mod updates;
 
 use assets::Assets;
 use collections::CollectionManager;
@@ -188,12 +188,7 @@ fn main() {
             }
         }
 
-        // Initialize UpdateManager
-        let update_manager = update_manager::UpdateManager::new(cx);
-        cx.set_global(update_manager);
-
-        // Start polling for updates
-        update_manager::UpdateManager::start_polling(cx);
+        updates::init(cx);
 
         let window_size = size(px(1280.), px(900.));
         #[cfg(feature = "screenshots")]

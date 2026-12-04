@@ -168,7 +168,7 @@ jobs:
         echo "EOF" >> $GITHUB_OUTPUT
 
     # The updater refuses any asset whose SHA-256 is not listed here, and once
-    # update_manager.rs embeds a public key it also verifies the minisign
+    # updates.rs embeds a public key it also verifies the minisign
     # signature over the list (script/generate-update-key.sh creates the pair).
     - name: Write checksums
       run: |
@@ -185,10 +185,10 @@ jobs:
         MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
         MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
       run: |
-        PUBLIC_KEY="$(grep -A1 'const UPDATE_PUBLIC_KEY' crates/broquest/src/update_manager.rs | sed -n 's/.*Some("\([^"]*\)").*/\1/p')"
+        PUBLIC_KEY="$(grep -A1 'const UPDATE_PUBLIC_KEY' crates/broquest/src/updates.rs | sed -n 's/.*Some("\([^"]*\)").*/\1/p')"
         if [ -z "$MINISIGN_SECRET_KEY" ]; then
           if [ -n "$PUBLIC_KEY" ]; then
-            echo "::error::update_manager.rs embeds a public key but MINISIGN_SECRET_KEY is not set"
+            echo "::error::updates.rs embeds a public key but MINISIGN_SECRET_KEY is not set"
             exit 1
           fi
           echo "::warning::MINISIGN_SECRET_KEY is not set, releasing without a signature"

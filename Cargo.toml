@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/app-update",
     "crates/broquest",
     "crates/http-file",
     "crates/tree-sitter-url",
@@ -14,7 +15,6 @@ version = "0.1.15"
 edition = "2024"
 authors = ["Andreas Johansson <z@zanmato.se>"]
 license = "Apache-2.0"
-homepage = "https://github.com/zanmato/broquest"
 repository = "https://github.com/zanmato/broquest"
 description = "Desktop API Client"
 
@@ -56,12 +56,9 @@ sqlx = { version = "0.8", features = [
 rust-embed = { version = "8", features = ["interpolate-folder-path"] }
 lsp-types = "0.97"
 ropey = { version = "=2.0.0-beta.1", features = ["simd"] }
-env_logger = "0.11"
 chrono = "0.4"
 tracing = "0.1.40"
 tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
-pest = "2.7"
-pest_derive = "2.7"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "1.0"
@@ -76,7 +73,7 @@ anyhow = "1.0"
 tempfile = "3"
 tree-sitter-xml = { version = "0.7" }
 quick-xml = "0.37"
-xsd-parser = "1.5"
+xsd-parser = "1.5.2"
 
 # Script execution dependencies
 rquickjs = { version = "0.14", features = [

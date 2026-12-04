@@ -6,7 +6,7 @@
 # 2. Store the secret key file's contents as the MINISIGN_SECRET_KEY repository
 #    secret and its password as MINISIGN_PASSWORD.
 # 3. Paste the public key into UPDATE_PUBLIC_KEY in
-#    crates/broquest/src/update_manager.rs and release a new version.
+#    crates/broquest/src/updates.rs and release a new version.
 #    Builds from before that release cannot verify signatures, so keep the
 #    unsigned update path working for one release.
 set -euo pipefail
