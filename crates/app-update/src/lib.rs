@@ -1,4 +1,4 @@
-//! Self-updating from GitHub releases for gpui-kit apps.
+//! Self-updating from GitHub releases for gpui-component apps.
 //!
 //! At start the app checks for a newer release and, unless the user skipped
 //! that version, asks in a dialog whether to update, with the release notes
@@ -91,17 +91,26 @@ pub enum UpdateState {
     Updating(ReleaseInfo),
 }
 
+/// Something for one view to show. With several windows each has a view
+/// attached, so what is shown is taken from the updater once, by the active
+/// window first ([`Updater::take_prompt`], [`Updater::take_answer`]).
 #[derive(Clone, Debug)]
 pub enum UpdateEvent {
-    /// A release to offer in the dialog. The first view to take it from
-    /// [`Updater::take_prompt`] shows it.
+    /// A release to offer in the dialog.
     Prompt,
-    /// A check the user asked for found nothing newer.
+    /// The answer to a check the user asked for.
+    Answer,
+}
+
+/// What a check the user asked for found, when it is no release to offer.
+#[derive(Clone, Debug)]
+pub enum CheckAnswer {
+    /// Nothing newer.
     UpToDate,
-    /// A check the user asked for, on an install a package manager owns.
+    /// The install is a package manager's to update.
     Managed,
-    /// A check the user asked for failed.
-    CheckFailed(SharedString),
+    /// The check failed.
+    Failed(SharedString),
 }
 
 pub struct Updater {
@@ -111,6 +120,7 @@ pub struct Updater {
     updated_from: Option<String>,
     skipped: Option<String>,
     prompt: Option<ReleaseInfo>,
+    answer: Option<CheckAnswer>,
 }
 
 impl EventEmitter<UpdateEvent> for Updater {}
@@ -130,6 +140,7 @@ pub fn init(config: UpdateConfig, cx: &mut App) -> Entity<Updater> {
             state: UpdateState::Idle,
             method: InstallMethod::Manual,
             prompt: None,
+            answer: None,
         };
         updater.start_polling(cx);
         updater
@@ -168,6 +179,13 @@ impl Updater {
         &self.method
     }
 
+    /// Replaces the texts, for an app that changes language while running.
+    /// A dialog already open keeps the texts it opened with.
+    pub fn set_strings(&mut self, strings: UpdateStrings, cx: &mut Context<Self>) {
+        Arc::make_mut(&mut self.config).strings = strings;
+        cx.notify();
+    }
+
     /// The release to show in the title bar: one is available and the user
     /// has not skipped it.
     pub fn offered(&self) -> Option<&ReleaseInfo> {
@@ -184,6 +202,16 @@ impl Updater {
     /// The release a view should open the dialog for, once.
     pub fn take_prompt(&mut self) -> Option<ReleaseInfo> {
         self.prompt.take()
+    }
+
+    /// The answer to a check the user asked for, once.
+    pub fn take_answer(&mut self) -> Option<CheckAnswer> {
+        self.answer.take()
+    }
+
+    fn answer(&mut self, answer: CheckAnswer, cx: &mut Context<Self>) {
+        self.answer = Some(answer);
+        cx.emit(UpdateEvent::Answer);
     }
 
     /// The version that ran before the update applied on the previous run,
@@ -261,7 +289,7 @@ impl Updater {
             Err(error) => {
                 tracing::error!("Failed to check for updates: {error:#}");
                 if kind == CheckKind::Manual {
-                    cx.emit(UpdateEvent::CheckFailed(format!("{error:#}").into()));
+                    self.answer(CheckAnswer::Failed(format!("{error:#}").into()), cx);
                 }
                 return;
             }
@@ -274,9 +302,9 @@ impl Updater {
             None => {
                 self.state = UpdateState::Idle;
                 if kind == CheckKind::Manual && self.method == InstallMethod::Managed {
-                    cx.emit(UpdateEvent::Managed);
+                    self.answer(CheckAnswer::Managed, cx);
                 } else if kind == CheckKind::Manual {
-                    cx.emit(UpdateEvent::UpToDate);
+                    self.answer(CheckAnswer::UpToDate, cx);
                 }
             }
             Some(release) => {

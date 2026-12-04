@@ -1,14 +1,14 @@
 //! The update dialog, the release notes dialog, the title bar button and the
-//! notifications, on gpui-kit.
+//! notifications, on gpui-component.
 
 use crate::release::{self, ReleaseInfo};
-use crate::{InstallMethod, UpdateEvent, UpdateState, Updater};
+use crate::{CheckAnswer, InstallMethod, UpdateEvent, UpdateState, Updater};
 use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_kit::component::{
+use gpui_component::{
     ActiveTheme as _, Sizable as _, StyledExt as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     dialog::{DialogAction, DialogClose, DialogFooter},
@@ -100,23 +100,17 @@ pub fn attach<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Vec<Subsc
     let subscriptions = vec![
         cx.observe(&updater, |_, _, cx| cx.notify()),
         cx.subscribe_in(&updater, window, |_, updater, event, window, cx| {
-            let strings = &updater.read(cx).config.strings;
-            let current = updater.read(cx).config.current_version;
-            let app = updater.read(cx).config.app_name.clone();
-            match event {
-                UpdateEvent::Prompt => show_prompt(updater, window, cx),
-                UpdateEvent::UpToDate => {
-                    let message = fill(&strings.up_to_date, &[("app", &app), ("current", current)]);
-                    window.push_notification((NotificationType::Info, message), cx);
-                }
-                UpdateEvent::Managed => {
-                    let message = fill(&strings.managed, &[("app", &app)]);
-                    window.push_notification((NotificationType::Info, message), cx);
-                }
-                UpdateEvent::CheckFailed(error) => {
-                    let message = fill(&strings.check_failed, &[("error", error)]);
-                    window.push_notification((NotificationType::Error, message), cx);
-                }
+            let show: fn(&Entity<Updater>, &mut Window, &mut App) = match event {
+                UpdateEvent::Prompt => show_prompt,
+                UpdateEvent::Answer => show_answer,
+            };
+            // The active window takes it now, any other a frame later, by
+            // when there is nothing left if the active one showed it.
+            if window.is_window_active() {
+                show(updater, window, cx);
+            } else {
+                let updater = updater.clone();
+                window.defer(cx, move |window, cx| show(&updater, window, cx));
             }
         }),
     ];
@@ -143,6 +137,32 @@ pub fn attach<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Vec<Subsc
     subscriptions
 }
 
+fn show_answer(updater: &Entity<Updater>, window: &mut Window, cx: &mut App) {
+    let Some(answer) = updater.update(cx, |updater, _| updater.take_answer()) else {
+        return;
+    };
+    let config = &updater.read(cx).config;
+    let (app, current) = (config.app_name.as_ref(), config.current_version);
+    let (kind, message) = match answer {
+        CheckAnswer::UpToDate => (
+            NotificationType::Info,
+            fill(
+                &config.strings.up_to_date,
+                &[("app", app), ("current", current)],
+            ),
+        ),
+        CheckAnswer::Managed => (
+            NotificationType::Info,
+            fill(&config.strings.managed, &[("app", app)]),
+        ),
+        CheckAnswer::Failed(error) => (
+            NotificationType::Error,
+            fill(&config.strings.check_failed, &[("error", &error)]),
+        ),
+    };
+    window.push_notification((kind, message), cx);
+}
+
 fn show_prompt(updater: &Entity<Updater>, window: &mut Window, cx: &mut App) {
     if let Some(release) = updater.update(cx, |updater, _| updater.take_prompt()) {
         open_update_dialog(updater.clone(), release, window, cx);
@@ -157,19 +177,15 @@ pub fn check_for_updates(cx: &mut App) {
 }
 
 /// The title bar button: while a release is offered it opens the dialog, and
-/// it spins while the update runs.
-pub fn update_button(cx: &App) -> Option<AnyElement> {
+/// it spins while the update runs. It comes outlined and small, for the app
+/// to size further to its title bar.
+pub fn update_button(cx: &App) -> Option<Button> {
     let updater = Updater::global(cx)?;
     let this = updater.read(cx);
     let strings = &this.config.strings;
     let button = Button::new("app-update").outline().small();
     if let UpdateState::Updating(_) = this.state() {
-        return Some(
-            button
-                .label(strings.button_updating.clone())
-                .loading(true)
-                .into_any_element(),
-        );
+        return Some(button.label(strings.button_updating.clone()).loading(true));
     }
     let release = this.offered()?.clone();
     let tooltip = fill(
@@ -185,8 +201,7 @@ pub fn update_button(cx: &App) -> Option<AnyElement> {
             .tooltip(tooltip)
             .on_click(move |_, window, cx| {
                 open_update_dialog(updater.clone(), release.clone(), window, cx);
-            })
-            .into_any_element(),
+            }),
     )
 }
 

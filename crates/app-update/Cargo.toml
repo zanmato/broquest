@@ -2,14 +2,14 @@
 name = "app-update"
 version.workspace = true
 edition.workspace = true
-description = "Self-updating from GitHub releases for gpui-kit apps: startup prompt, release notes, Update and Restart"
+description = "Self-updating from GitHub releases for gpui-component apps: startup prompt, release notes, Update and Restart"
 
 # Nothing in here is specific to one app: the app passes an `UpdateConfig`.
-# Copy the directory as is into another workspace that uses gpui-kit.
+# Copy the directory as is into another workspace that uses gpui-component.
 
 [dependencies]
 gpui = { workspace = true }
-gpui-kit = { workspace = true }
+gpui-component = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
 smol = { workspace = true }
