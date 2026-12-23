@@ -16,7 +16,6 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -1194,34 +1193,31 @@ fn scripts_from_runtime(rt: &OcRuntime) -> (Option<String>, Option<String>) {
 // Environment mapping
 // ---------------------------------------------------------------------------
 
+/// One `Variable` or `SecretVariable` entry of an environment file, by name.
+fn oc_variable(var: &Value) -> Option<(String, EnvironmentVariable)> {
+    let map = var.as_mapping()?;
+    let name = map.get("name").and_then(|v| v.as_str())?;
+    let secret = map.get("secret").and_then(|v| v.as_bool()).unwrap_or(false);
+    // Secret values live in the OS credential store, never the YAML.
+    let value = if secret {
+        String::new()
+    } else {
+        map.get("value").map(oc_variable_value).unwrap_or_default()
+    };
+    Some((
+        name.to_string(),
+        EnvironmentVariable {
+            value,
+            secret,
+            temporary: false,
+        },
+    ))
+}
+
 fn oc_environment_to_toml(env: &OcEnvironment) -> EnvironmentToml {
-    let mut variables = HashMap::new();
-    for var in &env.variables {
-        let Some(map) = var.as_mapping() else {
-            continue;
-        };
-        let Some(name) = map.get("name").and_then(|v| v.as_str()) else {
-            continue;
-        };
-        let secret = map.get("secret").and_then(|v| v.as_bool()).unwrap_or(false);
-        // Secret values live in the OS credential store, never the YAML.
-        let value = if secret {
-            String::new()
-        } else {
-            map.get("value").map(oc_variable_value).unwrap_or_default()
-        };
-        variables.insert(
-            name.to_string(),
-            EnvironmentVariable {
-                value,
-                secret,
-                temporary: false,
-            },
-        );
-    }
     EnvironmentToml {
         name: env.name.clone(),
-        variables,
+        variables: env.variables.iter().filter_map(oc_variable).collect(),
     }
 }
 
@@ -1232,28 +1228,73 @@ fn loaded_env(env: &OcEnvironment) -> LoadedEnv {
     }
 }
 
-fn env_toml_to_oc(env: &EnvironmentToml) -> OcEnvironment {
-    let variables = env
+/// An environment file for `env`. With the file it was read from, its
+/// entries keep their order and every field broquest does not model, such as
+/// `enabled` and `description`: a changed variable gets only its new value.
+/// Entries broquest cannot read stay as written, removed variables go, and
+/// new ones follow by name. The environment's color and other fields stay.
+fn env_toml_to_oc(env: &EnvironmentToml, source: Option<&OcEnvironment>) -> OcEnvironment {
+    let mut variables = Vec::new();
+    let mut written: Vec<&str> = Vec::new();
+
+    for value in source
+        .map(|src| src.variables.as_slice())
+        .unwrap_or_default()
+    {
+        let Some((name, old)) = oc_variable(value) else {
+            variables.push(value.clone());
+            continue;
+        };
+        // A name that appears twice loads as one variable, written once.
+        let Some((name, var)) = env.variables.get_key_value(&name) else {
+            continue;
+        };
+        if written.contains(&name.as_str()) {
+            continue;
+        }
+        written.push(name);
+        if old.value == var.value && old.secret == var.secret {
+            variables.push(value.clone());
+        } else {
+            let mut map = value.as_mapping().cloned().unwrap_or_default();
+            set_variable_value(&mut map, var);
+            variables.push(Value::Mapping(map));
+        }
+    }
+
+    let mut new_names: Vec<&String> = env
         .variables
-        .iter()
-        .map(|(name, var)| {
-            let mut map = Mapping::new();
-            if var.secret {
-                map.insert(Value::from("secret"), Value::from(true));
-                map.insert(Value::from("name"), Value::from(name.clone()));
-                map.insert(Value::from("type"), Value::from("string"));
-            } else {
-                map.insert(Value::from("name"), Value::from(name.clone()));
-                map.insert(Value::from("value"), Value::from(var.value.clone()));
-            }
-            Value::Mapping(map)
-        })
+        .keys()
+        .filter(|name| !written.contains(&name.as_str()))
         .collect();
+    new_names.sort();
+    for name in new_names {
+        let mut map = Mapping::new();
+        map.insert(Value::from("name"), Value::from(name.clone()));
+        set_variable_value(&mut map, &env.variables[name]);
+        variables.push(Value::Mapping(map));
+    }
+
     OcEnvironment {
         name: env.name.clone(),
-        color: None,
+        color: source.and_then(|src| src.color.clone()),
         variables,
-        extra: Mapping::new(),
+        extra: source.map(|src| src.extra.clone()).unwrap_or_default(),
+    }
+}
+
+/// Write `var`'s value into a variable entry. A secret's value lives in the
+/// OS credential store, so its entry only says it is secret.
+fn set_variable_value(map: &mut Mapping, var: &EnvironmentVariable) {
+    if var.secret {
+        map.remove("value");
+        map.insert(Value::from("secret"), Value::from(true));
+        if !map.contains_key("type") {
+            map.insert(Value::from("type"), Value::from("string"));
+        }
+    } else {
+        map.remove("secret");
+        map.insert(Value::from("value"), Value::from(var.value.clone()));
     }
 }
 
@@ -1411,7 +1452,7 @@ pub fn merge_env(source: Option<&OcEnvironment>, toml: &EnvironmentToml) -> OcEn
     {
         return src.clone();
     }
-    env_toml_to_oc(toml)
+    env_toml_to_oc(toml, source)
 }
 
 /// Serialize a full file to YAML text.
@@ -1444,6 +1485,69 @@ fn json_to_yaml(v: &serde_json::Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_changed_environment_keeps_its_file_order_and_fields() {
+        let source: OcEnvironment = serde_yaml_ng::from_str(
+            "name: Staging
+color: '#ff8800'
+description: shared staging
+variables:
+  - name: zeta
+    value: '1'
+  - name: alpha
+    value: '2'
+    enabled: false
+  - name: mid
+    value: '3'
+  - name: gone
+    value: '4'
+  - not a variable
+  - name: zeta
+    value: 'duplicate'
+",
+        )
+        .expect("parse environment");
+        let mut toml = oc_environment_to_toml(&source);
+        toml.variables.get_mut("zeta").expect("zeta").value = "changed".to_string();
+        toml.variables.get_mut("alpha").expect("alpha").value = "changed".to_string();
+        toml.variables.remove("gone");
+        toml.variables.insert(
+            "beta".to_string(),
+            EnvironmentVariable {
+                value: "new".to_string(),
+                secret: false,
+                temporary: false,
+            },
+        );
+        toml.variables.insert(
+            "aardvark".to_string(),
+            EnvironmentVariable {
+                value: "new".to_string(),
+                secret: false,
+                temporary: false,
+            },
+        );
+
+        let saved = merge_env(Some(&source), &toml);
+        let names: Vec<&str> = saved
+            .variables
+            .iter()
+            .filter_map(|v| v.as_mapping()?.get("name")?.as_str())
+            .collect();
+        assert_eq!(names, ["zeta", "alpha", "mid", "aardvark", "beta"]);
+        assert_eq!(saved.color.as_deref(), Some("#ff8800"));
+        assert!(saved.extra.contains_key("description"));
+        // A changed variable keeps the fields broquest does not model.
+        let alpha = saved.variables[1].as_mapping().expect("alpha");
+        assert_eq!(alpha.get("enabled"), Some(&Value::from(false)));
+        assert_eq!(alpha.get("value"), Some(&Value::from("changed")));
+        // An unchanged one is written as the file had it.
+        assert_eq!(saved.variables[2], source.variables[2]);
+        // An entry broquest cannot read stays where it was.
+        assert_eq!(saved.variables[3], Value::from("not a variable"));
+        assert_eq!(oc_environment_to_toml(&saved), toml);
+    }
 
     const FIXTURE: &str = r#"
 opencollection: "1.0.0"
