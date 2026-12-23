@@ -29,6 +29,7 @@ use super::jsonpath_history::{self, JsonPathHistory};
 use super::key_value_editor::{KeyValueConfig, KeyValueEditor, KeyValueEvent};
 use super::oauth2_token;
 use crate::app_settings::AppSettings;
+use crate::domain::encode_keeping_variables as url_encode;
 use crate::domain::{
     AuthType, ContentType, HttpFileOptions, HttpMethod, KeyValuePair, Prompt, RequestData,
     ResponseData,
@@ -54,23 +55,6 @@ actions!(
     request_editor,
     [Save, Send, CopyResponse, FormatBody, FilterResponse]
 );
-
-/// Percent-encode text for a URL or form body. `{{variables}}` stay as they
-/// are, so they can still be resolved.
-fn url_encode(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut rest = input;
-    while let Some(start) = rest.find("{{") {
-        let Some(end) = rest[start..].find("}}") else {
-            break;
-        };
-        out.push_str(&urlencoding::encode(&rest[..start]));
-        out.push_str(&rest[start..start + end + 2]);
-        rest = &rest[start + end + 2..];
-    }
-    out.push_str(&urlencoding::encode(rest));
-    out
-}
 
 /// Decode percent-encoded text, with `+` as a space.
 fn url_decode(input: &str) -> String {
@@ -1929,7 +1913,12 @@ impl RequestEditor {
     }
 
     fn copy_as_curl(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let request_data = self.get_request_data(cx);
+        let mut request_data = self.get_request_data(cx);
+        // As sent: `:id` path parameters filled in.
+        request_data.url = self
+            .path_param_editor
+            .read(cx)
+            .replace_path_parameters(&request_data.url, cx);
         let curl_string = curl::to_curl(&request_data);
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(curl_string));
         window.push_notification((NotificationType::Info, "Copied as cURL"), cx);

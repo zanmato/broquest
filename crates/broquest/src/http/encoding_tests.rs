@@ -226,3 +226,65 @@ async fn urlencoded_file_fields_still_upload_as_multipart() {
     );
     std::fs::remove_file(file).ok();
 }
+
+#[tokio::test]
+async fn file_fields_upload_when_the_form_type_has_a_charset() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/upload"))
+        .and(wiremock::matchers::body_string_contains("charset-contents"))
+        .and(wiremock::matchers::body_string_contains("hello world"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    let file = std::env::temp_dir().join(format!(
+        "broquest-upload-charset-{}.txt",
+        std::process::id()
+    ));
+    std::fs::write(&file, "charset-contents").unwrap();
+    let client = HttpClientService::new(30).unwrap();
+
+    let mut request = urlencoded_post(
+        format!("{}/upload", server.uri()),
+        &format!("label=@{}&note=hello+world", file.display()),
+    );
+    request.headers[0].value = "application/x-www-form-urlencoded; charset=UTF-8".to_string();
+    let (response, _) = client
+        .send_request(request, None, None, None, None)
+        .await
+        .unwrap();
+    std::fs::remove_file(file).ok();
+    assert_eq!(response.status_code, Some(200));
+    let received = server.received_requests().await.unwrap();
+    let content_type = received[0].headers.get("content-type").unwrap();
+    assert!(
+        content_type
+            .to_str()
+            .unwrap()
+            .starts_with("multipart/form-data")
+    );
+}
+
+#[tokio::test]
+async fn delete_requests_send_their_body() {
+    let server = MockServer::start().await;
+    Mock::given(method("DELETE"))
+        .and(path("/items"))
+        .and(wiremock::matchers::body_string(r#"{"ids":[1,2]}"#))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    let client = HttpClientService::new(30).unwrap();
+
+    let request = RequestData {
+        method: HttpMethod::Delete,
+        url: format!("{}/items", server.uri()),
+        body: r#"{"ids":[1,2]}"#.to_string(),
+        ..Default::default()
+    };
+    let (response, _) = client
+        .send_request(request, None, None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(response.status_code, Some(200));
+}

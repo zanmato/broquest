@@ -10,6 +10,53 @@ pub struct ParsedCurl {
     pub is_multipart: bool,
 }
 
+/// curl options that take a value this parser has no use for. Their value is
+/// skipped, so it is not taken for the URL.
+const SKIPPED_WITH_VALUE: &[&str] = &[
+    "-o",
+    "--output",
+    "-m",
+    "--max-time",
+    "--connect-timeout",
+    "-x",
+    "--proxy",
+    "-U",
+    "--proxy-user",
+    "-w",
+    "--write-out",
+    "-c",
+    "--cookie-jar",
+    "-K",
+    "--config",
+    "-E",
+    "--cert",
+    "--cert-type",
+    "--key",
+    "--key-type",
+    "--cacert",
+    "--capath",
+    "--retry",
+    "--retry-delay",
+    "--retry-max-time",
+    "--max-redirs",
+    "--resolve",
+    "--connect-to",
+    "--interface",
+    "--limit-rate",
+    "-y",
+    "--speed-time",
+    "-Y",
+    "--speed-limit",
+    "--trace",
+    "--trace-ascii",
+    "--stderr",
+    "--dns-servers",
+    "--local-port",
+    "--unix-socket",
+    "-D",
+    "--dump-header",
+];
+
 /// Attempt to parse a string as a cURL command.
 /// Returns `None` if the input does not look like a cURL command.
 pub fn parse_curl(input: &str) -> Option<ParsedCurl> {
@@ -26,14 +73,25 @@ pub fn parse_curl(input: &str) -> Option<ParsedCurl> {
     let mut method: Option<HttpMethod> = None;
     let mut url: Option<String> = None;
     let mut headers: Vec<KeyValuePair> = Vec::new();
-    let mut body: Option<String> = None;
+    // Every -d and -F, in order: curl joins them with `&`.
+    let mut data: Vec<String> = Vec::new();
     let mut basic_auth: Option<(String, String)> = None;
     let mut is_data_get = false;
+    let mut is_head = false;
+    let mut is_upload = false;
     let mut is_multipart = false;
     let mut tokens = tokens.into_iter().peekable();
 
     // Skip "curl" itself
     tokens.next();
+
+    let add_header = |headers: &mut Vec<KeyValuePair>, key: &str, value: String| {
+        headers.push(KeyValuePair {
+            key: key.to_string(),
+            value,
+            enabled: true,
+        });
+    };
 
     while let Some(token) = tokens.next() {
         match token.as_str() {
@@ -42,41 +100,70 @@ pub fn parse_curl(input: &str) -> Option<ParsedCurl> {
                     method = Some(parse_http_method(&value));
                 }
             }
+            // `-XPOST`, the method written against the flag.
+            _ if token.len() > 2 && token.starts_with("-X") && !token.starts_with("--") => {
+                method = Some(parse_http_method(&token[2..]));
+            }
             "-H" | "--header" => {
                 if let Some(value) = tokens.next()
                     && let Some((key, val)) = parse_header(&value)
                 {
-                    headers.push(KeyValuePair {
-                        key,
-                        value: val,
-                        enabled: true,
-                    });
+                    add_header(&mut headers, &key, val);
                 }
             }
-            "-d" | "--data" | "--data-raw" | "--data-binary" => {
+            "-A" | "--user-agent" => {
                 if let Some(value) = tokens.next() {
-                    body = Some(value);
-                    if method.is_none() {
-                        method = Some(HttpMethod::Post);
+                    add_header(&mut headers, "User-Agent", value);
+                }
+            }
+            "-e" | "--referer" => {
+                if let Some(value) = tokens.next() {
+                    add_header(&mut headers, "Referer", value);
+                }
+            }
+            "-b" | "--cookie" => {
+                // A value without `=` names a cookie file, which is not sent.
+                if let Some(value) = tokens.next()
+                    && value.contains('=')
+                {
+                    add_header(&mut headers, "Cookie", value);
+                }
+            }
+            "-d" | "--data" | "--data-raw" | "--data-binary" | "--data-ascii" => {
+                if let Some(value) = tokens.next() {
+                    data.push(value);
+                }
+            }
+            "--json" => {
+                if let Some(value) = tokens.next() {
+                    data.push(value);
+                    for key in ["Content-Type", "Accept"] {
+                        if !headers.iter().any(|h| h.key.eq_ignore_ascii_case(key)) {
+                            add_header(&mut headers, key, "application/json".into());
+                        }
                     }
                 }
             }
-            "-F" | "--form" => {
+            // The file's bytes are not imported, but the method is.
+            "-T" | "--upload-file" => {
+                if tokens.next().is_some() {
+                    is_upload = true;
+                }
+            }
+            "--data-urlencode" => {
                 if let Some(value) = tokens.next() {
-                    body = Some(value);
+                    data.push(data_urlencode(&value));
+                }
+            }
+            "-F" | "--form" | "--form-string" => {
+                if let Some(value) = tokens.next() {
+                    data.push(form_field(&value, token != "--form-string"));
                     is_multipart = true;
-                    if method.is_none() {
-                        method = Some(HttpMethod::Post);
-                    }
                     if !headers
                         .iter()
-                        .any(|h| h.key.to_lowercase() == "content-type")
+                        .any(|h| h.key.eq_ignore_ascii_case("content-type"))
                     {
-                        headers.push(KeyValuePair {
-                            key: "Content-Type".to_string(),
-                            value: "multipart/form-data".to_string(),
-                            enabled: true,
-                        });
+                        add_header(&mut headers, "Content-Type", "multipart/form-data".into());
                     }
                 }
             }
@@ -97,8 +184,12 @@ pub fn parse_curl(input: &str) -> Option<ParsedCurl> {
             "-G" | "--get" => {
                 is_data_get = true;
             }
-            "-k" | "--insecure" | "--compressed" | "-s" | "--silent" | "-S" | "--show-error"
-            | "-v" | "--verbose" | "-L" | "--location" | "-i" | "--include" | "-I" | "--head" => {}
+            "-I" | "--head" => {
+                is_head = true;
+            }
+            flag if SKIPPED_WITH_VALUE.contains(&flag) => {
+                tokens.next();
+            }
             _ => {
                 // Positional argument: treat as URL if we haven't seen one
                 if !token.starts_with('-') && url.is_none() {
@@ -108,12 +199,32 @@ pub fn parse_curl(input: &str) -> Option<ParsedCurl> {
         }
     }
 
-    let url = url?;
+    let mut url = url?;
+    let data = (!data.is_empty()).then(|| data.join("&"));
 
-    let method = if is_data_get {
-        HttpMethod::Get
+    // With -G the data goes in the query, and the request is a GET.
+    let body = if is_data_get {
+        if let Some(data) = data {
+            let fragment_start = url.find('#').unwrap_or(url.len());
+            let separator = match url[..fragment_start].find('?') {
+                None => "?",
+                Some(_) if url[..fragment_start].ends_with(['?', '&']) => "",
+                Some(_) => "&",
+            };
+            url.insert_str(fragment_start, &format!("{separator}{data}"));
+        }
+        None
     } else {
-        method.unwrap_or(HttpMethod::Get)
+        data
+    };
+
+    let method = match method {
+        Some(method) => method,
+        None if is_head => HttpMethod::Head,
+        None if is_upload => HttpMethod::Put,
+        None if is_data_get => HttpMethod::Get,
+        None if body.is_some() => HttpMethod::Post,
+        None => HttpMethod::Get,
     };
 
     Some(ParsedCurl {
@@ -124,6 +235,41 @@ pub fn parse_curl(input: &str) -> Option<ParsedCurl> {
         basic_auth,
         is_multipart,
     })
+}
+
+/// A `-F name=content` field as a `name=value` pair of the form body, which
+/// joins fields with `&`: text is percent encoded, so an `&` in it stays in
+/// its field. A file field stays `name=@path`, without the `;type=` and
+/// other options curl reads after it. `--form-string` text has no options.
+fn form_field(field: &str, with_options: bool) -> String {
+    let (name, content) = field.split_once('=').unwrap_or((field, ""));
+    let name = crate::domain::encode_keeping_variables(name);
+    if with_options && (content.starts_with('@') || content.starts_with('<')) {
+        let path = content.split(';').next().unwrap_or(content);
+        return format!("{name}={path}");
+    }
+    let content = if with_options {
+        content.split(";type=").next().unwrap_or(content)
+    } else {
+        content
+    };
+    format!(
+        "{name}={}",
+        crate::domain::encode_keeping_variables(content)
+    )
+}
+
+/// A `--data-urlencode` value as curl sends it, split at its first `=` or
+/// `@`: `name=content` encodes only the content, `=content` and `content`
+/// encode it all. `@file` and `name@file`, which curl reads from disk, stay
+/// as written.
+fn data_urlencode(value: &str) -> String {
+    match value.find(['=', '@']) {
+        Some(at) if value[at..].starts_with('@') => value.to_string(),
+        Some(0) => urlencoding::encode(&value[1..]).into_owned(),
+        Some(at) => format!("{}={}", &value[..at], urlencoding::encode(&value[at + 1..])),
+        None => urlencoding::encode(value).into_owned(),
+    }
 }
 
 /// Serialize a RequestData into a cURL command string
@@ -143,18 +289,15 @@ pub fn to_curl(request_data: &RequestData) -> String {
         }
     }
 
-    // Add body
-    if !request_data.body.is_empty()
-        && matches!(
-            request_data.method,
-            HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch
-        )
-    {
+    if request_data.sends_body() {
         parts.push(format!("-d '{}'", escape_single_quotes(&request_data.body)));
     }
 
-    // Add URL last
-    parts.push(format!("'{}'", escape_single_quotes(&request_data.url)));
+    // The editor keeps the query in `query_params`, not in the URL, and
+    // leaves `{{variables}}` to be resolved, so they stay as written.
+    let url =
+        crate::domain::join_query_keeping_variables(&request_data.url, &request_data.query_params);
+    parts.push(format!("'{}'", escape_single_quotes(&url)));
 
     parts.join(" \\\n  ")
 }
@@ -187,17 +330,21 @@ fn tokenize_curl(input: &str) -> Option<Vec<String>> {
     let input = input.replace("\\\n", " ").replace("\\\r\n", " ");
     let mut tokens = Vec::new();
     let mut current = String::new();
+    // A quoted empty string, as in `-d ''`, is a token too.
+    let mut quoted = false;
     let mut chars = input.chars().peekable();
 
     while let Some(&ch) = chars.peek() {
         match ch {
             ' ' | '\t' => {
-                if !current.is_empty() {
+                if !current.is_empty() || quoted {
                     tokens.push(std::mem::take(&mut current));
+                    quoted = false;
                 }
                 chars.next();
             }
             '\'' => {
+                quoted = true;
                 chars.next();
                 while let Some(&c) = chars.peek() {
                     if c == '\'' {
@@ -208,6 +355,7 @@ fn tokenize_curl(input: &str) -> Option<Vec<String>> {
                 }
             }
             '"' => {
+                quoted = true;
                 chars.next();
                 while let Some(&c) = chars.peek() {
                     if c == '"' {
@@ -251,7 +399,7 @@ fn tokenize_curl(input: &str) -> Option<Vec<String>> {
         }
     }
 
-    if !current.is_empty() {
+    if !current.is_empty() || quoted {
         tokens.push(current);
     }
 
@@ -323,9 +471,145 @@ mod tests {
 
     #[test]
     fn test_parse_get_with_data_flag() {
-        let result = parse_curl("curl -G -d 'q=test' https://example.com/search").unwrap();
+        let result =
+            parse_curl("curl -G -d 'q=test' -d page=2 https://example.com/search?lang=en").unwrap();
         assert_eq!(result.method, HttpMethod::Get);
-        assert_eq!(result.body.unwrap(), "q=test");
+        assert_eq!(
+            result.url,
+            "https://example.com/search?lang=en&q=test&page=2"
+        );
+        assert!(result.body.is_none());
+    }
+
+    #[test]
+    fn repeated_data_flags_are_joined_as_curl_sends_them() {
+        let result = parse_curl(
+            "curl https://example.com -d a=1 --data-raw b=2 --data-urlencode 'msg=hi there'",
+        )
+        .unwrap();
+        assert_eq!(result.method, HttpMethod::Post);
+        assert_eq!(result.body.unwrap(), "a=1&b=2&msg=hi%20there");
+    }
+
+    #[test]
+    fn every_form_field_is_kept() {
+        let result =
+            parse_curl("curl -F name=kestrel -F file=@photo.jpg https://example.com/up").unwrap();
+        assert!(result.is_multipart);
+        assert_eq!(result.method, HttpMethod::Post);
+        assert_eq!(result.body.unwrap(), "name=kestrel&file=@photo.jpg");
+    }
+
+    #[test]
+    fn values_of_other_flags_are_not_taken_for_the_url() {
+        let result = parse_curl(
+            "curl -A 'Mozilla/5.0' -o out.json -b 'session=abc' -e https://ref.example \
+             --max-time 10 https://example.com/data",
+        )
+        .unwrap();
+        assert_eq!(result.url, "https://example.com/data");
+        let header = |key: &str| {
+            result
+                .headers
+                .iter()
+                .find(|h| h.key == key)
+                .map(|h| h.value.as_str())
+        };
+        assert_eq!(header("User-Agent"), Some("Mozilla/5.0"));
+        assert_eq!(header("Cookie"), Some("session=abc"));
+        assert_eq!(header("Referer"), Some("https://ref.example"));
+    }
+
+    #[test]
+    fn form_fields_keep_an_ampersand_and_drop_curl_options() {
+        let result = parse_curl(
+            "curl -F 'note=a&b' -F 'file=@a.png;type=image/png' --form-string 'raw=x;type=y' https://e.com",
+        )
+        .unwrap();
+        assert_eq!(
+            result.body.unwrap(),
+            "note=a%26b&file=@a.png&raw=x%3Btype%3Dy"
+        );
+    }
+
+    #[test]
+    fn json_upload_and_dump_header_flags() {
+        let json = parse_curl(r#"curl --json '{"a":1}' https://x/y"#).unwrap();
+        assert_eq!(json.url, "https://x/y");
+        assert_eq!(json.method, HttpMethod::Post);
+        assert_eq!(json.body.as_deref(), Some(r#"{"a":1}"#));
+        assert!(
+            json.headers
+                .iter()
+                .any(|h| h.key == "Content-Type" && h.value == "application/json")
+        );
+
+        let upload = parse_curl("curl -T up.bin https://x/y").unwrap();
+        assert_eq!(upload.url, "https://x/y");
+        assert_eq!(upload.method, HttpMethod::Put);
+
+        let dump = parse_curl("curl -D headers.txt https://x/y").unwrap();
+        assert_eq!(dump.url, "https://x/y");
+    }
+
+    #[test]
+    fn empty_quoted_data_is_a_value() {
+        let result = parse_curl("curl -d '' https://x/y").unwrap();
+        assert_eq!(result.url, "https://x/y");
+        assert_eq!(result.method, HttpMethod::Post);
+    }
+
+    #[test]
+    fn head_and_joined_method_flags() {
+        assert_eq!(
+            parse_curl("curl -I https://example.com").unwrap().method,
+            HttpMethod::Head
+        );
+        assert_eq!(
+            parse_curl("curl -XDELETE https://example.com/1")
+                .unwrap()
+                .method,
+            HttpMethod::Delete
+        );
+    }
+
+    #[test]
+    fn to_curl_keeps_the_query_and_delete_bodies() {
+        let request = RequestData {
+            method: HttpMethod::Delete,
+            url: "https://api.example.com/items".to_string(),
+            query_params: vec![
+                KeyValuePair {
+                    key: "id".to_string(),
+                    value: "a b".to_string(),
+                    enabled: true,
+                },
+                KeyValuePair {
+                    key: "off".to_string(),
+                    value: "1".to_string(),
+                    enabled: false,
+                },
+            ],
+            body: r#"{"force":true}"#.to_string(),
+            ..Default::default()
+        };
+        let curl = to_curl(&request);
+        assert!(
+            curl.contains("'https://api.example.com/items?id=a%20b'"),
+            "{curl}"
+        );
+
+        let with_variable = RequestData {
+            url: "{{base}}/items".to_string(),
+            query_params: vec![KeyValuePair {
+                key: "id".to_string(),
+                value: "{{id}}".to_string(),
+                enabled: true,
+            }],
+            ..Default::default()
+        };
+        assert!(to_curl(&with_variable).contains("'{{base}}/items?id={{id}}'"));
+        assert!(curl.contains(r#"-d '{"force":true}'"#), "{curl}");
     }
 
     #[test]

@@ -4,8 +4,8 @@
 //! that the correct authentication headers are sent with requests.
 
 use crate::domain::{
-    AuthType, BasicAuth, DigestAuth, HttpMethod, JwtAuth, KeyAuth, OAuth2Auth, OAuth2GrantType,
-    RequestData,
+    AuthType, BasicAuth, DigestAuth, HttpMethod, JwtAuth, KeyAuth, KeyValuePair, OAuth2Auth,
+    OAuth2GrantType, RequestData,
 };
 use crate::http::{HttpClientService, TokenNeed};
 use serde_json::json;
@@ -270,6 +270,71 @@ async fn test_digest_auth_challenge_response() {
     let (response_data, _) = result.unwrap();
     assert_eq!(response_data.status_code, Some(200));
     assert_eq!(response_data.body, "OK");
+}
+
+#[tokio::test]
+async fn digest_challenge_in_lowercase_after_another_scheme_is_answered() {
+    use std::sync::{Arc, Mutex};
+    use wiremock::Respond;
+
+    struct Responder {
+        authorization: Arc<Mutex<Option<String>>>,
+    }
+
+    impl Respond for Responder {
+        fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+            match request.headers.get("authorization") {
+                Some(value) => {
+                    *self.authorization.lock().unwrap() = Some(value.to_str().unwrap().to_string());
+                    ResponseTemplate::new(200).set_body_string("OK")
+                }
+                None => ResponseTemplate::new(401)
+                    .insert_header("WWW-Authenticate", "Basic realm=\"r\"")
+                    .append_header(
+                        "WWW-Authenticate",
+                        "digest realm=\"r\", nonce=\"abc123\", qop=\"auth\"",
+                    ),
+            }
+        }
+    }
+
+    let mock_server = MockServer::start().await;
+    let authorization = Arc::new(Mutex::new(None));
+    Mock::given(method("GET"))
+        .and(path("/test"))
+        .respond_with(Responder {
+            authorization: authorization.clone(),
+        })
+        .mount(&mock_server)
+        .await;
+    let client = HttpClientService::new(30).expect("failed to create HTTP client");
+
+    let request_data = RequestData {
+        method: HttpMethod::Get,
+        url: format!("{}/test", mock_server.uri()),
+        query_params: vec![KeyValuePair {
+            key: "x".to_string(),
+            value: "a b".to_string(),
+            enabled: true,
+        }],
+        auth: AuthType::Digest(DigestAuth {
+            username: "user".to_string(),
+            password: "password".to_string(),
+        }),
+        ..Default::default()
+    };
+
+    let (response, _) = client
+        .send_request(request_data, None, None, None, None)
+        .await
+        .expect("request succeeds");
+    assert_eq!(response.status_code, Some(200));
+    let authorization = authorization.lock().unwrap().clone().expect("answered");
+    assert!(authorization.starts_with("Digest "), "{authorization}");
+    assert!(
+        authorization.contains(r#"uri="/test?x=a%20b""#),
+        "{authorization}"
+    );
 }
 
 #[tokio::test]

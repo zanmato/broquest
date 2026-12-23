@@ -62,6 +62,24 @@ impl HttpMethod {
     }
 }
 
+/// The media type of a Content-Type value, lowercased and without its
+/// parameters: `application/json` for `Application/JSON; charset=utf-8`.
+pub fn mime_type(content_type: &str) -> String {
+    content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase()
+}
+
+/// Whether a Content-Type value names JSON: `application/json` or a `+json`
+/// type such as `application/problem+json`.
+pub fn is_json_mime(content_type: &str) -> bool {
+    let mime = mime_type(content_type);
+    mime == "application/json" || mime.ends_with("+json")
+}
+
 impl ContentType {
     pub const ALL: [ContentType; 7] = [
         ContentType::Json,
@@ -74,9 +92,9 @@ impl ContentType {
     ];
 
     pub fn from_header(content_type: &str) -> Self {
-        let content_type = content_type.to_lowercase();
-        let mime = content_type.split(';').next().unwrap_or("").trim();
-        if mime == "application/json" || mime.ends_with("+json") {
+        let mime = mime_type(content_type);
+        let mime = mime.as_str();
+        if is_json_mime(mime) {
             ContentType::Json
         } else if mime == "application/xml" || mime == "text/xml" || mime.ends_with("+xml") {
             ContentType::Xml

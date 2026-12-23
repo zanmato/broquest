@@ -450,14 +450,14 @@ impl ScriptExecutionService {
         // Set the response object as global
         ctx.globals().set("res", res_obj)?;
 
-        // Parse response body as JSON if content-type is application/json
-        if let Some(_content_type_header) = response
-            .headers
-            .iter()
-            .find(|h| h.key.to_lowercase() == "content-type")
-            .filter(|h| h.value.to_lowercase().contains("application/json"))
-        {
-            ctx.eval::<(), _>("res.body = JSON.parse(res.body);")?;
+        // A JSON response's body reaches scripts parsed. An empty body, as
+        // of a 204 or a HEAD, or one that is not JSON after all, stays text.
+        if response.headers.iter().any(|h| {
+            h.key.eq_ignore_ascii_case("content-type") && crate::domain::is_json_mime(&h.value)
+        }) {
+            ctx.eval::<(), _>(
+                "if (res.body.trim() !== '') { try { res.body = JSON.parse(res.body); } catch (_) {} }",
+            )?;
         }
 
         Ok(())
@@ -906,6 +906,48 @@ mod tests {
         assert_eq!(store.get_var("gotR"), Some(json!("rval")));
         assert_eq!(store.get_var("hasC"), Some(json!(true)));
         assert_eq!(store.get_var("missing"), Some(json!(true)));
+    }
+
+    #[test]
+    fn json_bodies_reach_scripts_parsed_when_they_parse() {
+        let svc = service();
+        let request = RequestData::default();
+        let cases = [
+            ("application/json", "", "string"),
+            ("application/json", "<html>oops</html>", "string"),
+            ("application/vnd.api+json", r#"{"data":[]}"#, "object"),
+            (
+                "Application/Problem+JSON; charset=utf-8",
+                r#"{"title":"x"}"#,
+                "object",
+            ),
+            ("text/plain", r#"{"ok":true}"#, "string"),
+        ];
+        for (content_type, body, expected) in cases {
+            let store = VariableStore::new();
+            let response = ResponseData {
+                status_code: Some(200),
+                body: body.to_string(),
+                headers: vec![KeyValuePair {
+                    key: "Content-Type".to_string(),
+                    value: content_type.to_string(),
+                    enabled: true,
+                }],
+                ..Default::default()
+            };
+            svc.execute_post_response_script(
+                "bro.setVar('kind', typeof res.body);",
+                &request,
+                &response,
+                &store,
+            )
+            .unwrap_or_else(|e| panic!("{content_type} {body:?}: {e}"));
+            assert_eq!(
+                store.get_var("kind"),
+                Some(json!(expected)),
+                "{content_type} {body:?}"
+            );
+        }
     }
 
     #[test]

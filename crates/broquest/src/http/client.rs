@@ -692,70 +692,76 @@ impl HttpClientService {
         let response = self.execute_request(request_builder).await?;
 
         // Check for 401 with Digest challenge
+        // A server may offer several schemes, one header each, in any case.
+        let digest_challenge = response
+            .headers()
+            .get_all("www-authenticate")
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .find(|value| {
+                value
+                    .get(..6)
+                    .is_some_and(|scheme| scheme.eq_ignore_ascii_case("digest"))
+            })
+            // digest_auth only reads the scheme spelled `Digest`.
+            .map(|value| format!("Digest{}", &value[6..]));
         if response.status() == 401
-            && let Some(www_authenticate) = response.headers().get("www-authenticate")
+            && let Some(www_auth_str) = digest_challenge
         {
-            let www_auth_str = www_authenticate.to_str().unwrap_or("");
-            if www_auth_str.starts_with("Digest") {
-                tracing::info!("Received Digest challenge, computing auth response");
+            let www_auth_str = www_auth_str.as_str();
+            tracing::info!("Received Digest challenge, computing auth response");
 
-                // Parse the challenge and compute the digest response
-                let mut prompt = match digest_auth::parse(www_auth_str) {
-                    Ok(p) => p,
-                    Err(e) => {
-                        return Err(HttpError::new(
-                            "Failed to parse Digest challenge",
-                            format!("Failed to parse WWW-Authenticate header: {}", e),
-                        ));
-                    }
-                };
+            // Parse the challenge and compute the digest response
+            let mut prompt = match digest_auth::parse(www_auth_str) {
+                Ok(p) => p,
+                Err(e) => {
+                    return Err(HttpError::new(
+                        "Failed to parse Digest challenge",
+                        format!("Failed to parse WWW-Authenticate header: {}", e),
+                    ));
+                }
+            };
 
-                // Extract URI path for the auth context
-                let uri = request_data
-                    .url
-                    .find("://")
-                    .and_then(|scheme_end| {
-                        let rest = &request_data.url[scheme_end + 3..];
-                        rest.find('/')
-                            .map(|path_start| rest[path_start..].to_string())
-                    })
-                    .unwrap_or_else(|| "/".to_string());
+            // The digest covers the request target as sent: path and query.
+            let uri = digest_uri(&crate::domain::join_query(
+                &request_data.url,
+                &request_data.query_params,
+            ));
 
-                let context = digest_auth::AuthContext::new(&username, &password, &uri);
+            let context = digest_auth::AuthContext::new(&username, &password, &uri);
 
-                let auth_header = match prompt.respond(&context) {
-                    Ok(header) => header.to_string(),
-                    Err(e) => {
-                        return Err(HttpError::new(
-                            "Failed to compute Digest response",
-                            format!("Failed to compute digest auth response: {}", e),
-                        ));
-                    }
-                };
+            let auth_header = match prompt.respond(&context) {
+                Ok(header) => header.to_string(),
+                Err(e) => {
+                    return Err(HttpError::new(
+                        "Failed to compute Digest response",
+                        format!("Failed to compute digest auth response: {}", e),
+                    ));
+                }
+            };
 
-                tracing::info!("Retrying request with Digest authentication");
+            tracing::info!("Retrying request with Digest authentication");
 
-                // Retry with the computed auth header
-                let (request_builder, mut request_headers) =
-                    self.build_request_builder(&request_data, Some(auth_header.clone()));
-                request_headers.push(KeyValuePair {
-                    key: "Authorization".to_string(),
-                    value: auth_header,
-                    enabled: true,
-                });
+            // Retry with the computed auth header
+            let (request_builder, mut request_headers) =
+                self.build_request_builder(&request_data, Some(auth_header.clone()));
+            request_headers.push(KeyValuePair {
+                key: "Authorization".to_string(),
+                value: auth_header,
+                enabled: true,
+            });
 
-                let response = self.execute_request(request_builder).await?;
+            let response = self.execute_request(request_builder).await?;
 
-                return self
-                    .process_response(
-                        response,
-                        request_data,
-                        request_headers,
-                        start_time,
-                        variable_store,
-                    )
-                    .await;
-            }
+            return self
+                .process_response(
+                    response,
+                    request_data,
+                    request_headers,
+                    start_time,
+                    variable_store,
+                )
+                .await;
         }
 
         // Return initial response (either success or non-digest 401)
@@ -775,7 +781,7 @@ impl HttpClientService {
         request_data: &RequestData,
         extra_auth_header: Option<String>,
     ) -> (reqwest::RequestBuilder, Vec<KeyValuePair>) {
-        let url = Self::apply_query_parameters(&request_data.url, &request_data.query_params);
+        let url = crate::domain::join_query(&request_data.url, &request_data.query_params);
         let options = request_data.http_file.as_ref();
         let client = if options.is_some_and(|o| o.no_redirect) {
             &self.no_redirect_client
@@ -791,13 +797,7 @@ impl HttpClientService {
 
         // A form with file fields goes out as multipart, which sets its own
         // Content-Type with the boundary.
-        let multipart_form = request_data.http_file.is_none()
-            && request_data.headers.iter().any(|h| {
-                h.enabled
-                    && h.key.eq_ignore_ascii_case("content-type")
-                    && h.value == "application/x-www-form-urlencoded"
-            })
-            && has_file_fields(request_data);
+        let multipart_form = is_urlencoded_form(request_data) && has_file_fields(request_data);
 
         // Add headers
         for header in &request_data.headers {
@@ -832,12 +832,7 @@ impl HttpClientService {
             request_headers.extend(auth_headers);
         }
 
-        // Add body for POST, PUT, PATCH requests
-        if matches!(
-            request_data.method,
-            HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch
-        ) && !request_data.body.is_empty()
-        {
+        if request_data.sends_body() {
             request = self.add_request_body(request, request_data);
         }
 
@@ -865,17 +860,20 @@ impl HttpClientService {
             ));
         }
 
-        // Check if this is form data with file uploads
-        if request_data.headers.iter().any(|h| {
-            h.key.to_lowercase() == "content-type" && h.value == "application/x-www-form-urlencoded"
-        }) {
+        // A form with file fields goes out as multipart.
+        if is_urlencoded_form(request_data) {
             if has_file_fields(request_data) {
                 let mut form = reqwest::multipart::Form::new();
 
                 for pair in request_data.body.split('&') {
-                    if let Some(eq_pos) = pair.find('=') {
-                        let key = urlencoding::decode(&pair[..eq_pos]).unwrap_or_default();
-                        let value = urlencoding::decode(&pair[eq_pos + 1..]).unwrap_or_default();
+                    if let Some((raw_key, raw_value)) = pair.split_once('=') {
+                        let key = form_decode(raw_key);
+                        // File paths are written as they are, not encoded.
+                        let value = if raw_value.starts_with('@') {
+                            raw_value.to_string()
+                        } else {
+                            form_decode(raw_value)
+                        };
 
                         if let Some(value_str) = value.strip_prefix('@') {
                             match std::fs::read(value_str) {
@@ -1051,53 +1049,6 @@ impl HttpClientService {
         Ok((response_data, variable_store))
     }
 
-    /// Apply query parameters to a URL, handling URL encoding
-    fn apply_query_parameters(url: &str, params: &[KeyValuePair]) -> String {
-        let mut result = url.to_string();
-
-        // Filter enabled parameters with non-empty keys
-        let enabled_params: Vec<_> = params
-            .iter()
-            .filter(|p| p.enabled && !p.key.is_empty())
-            .collect();
-
-        if enabled_params.is_empty() {
-            return result;
-        }
-
-        // Remove existing query string and fragment if present
-        if let Some(query_start) = result.find('?') {
-            if let Some(fragment_start) = result.find('#') {
-                // Fragment comes after query
-                if fragment_start > query_start {
-                    result.truncate(fragment_start);
-                }
-            } else {
-                // No fragment, just truncate at query
-                result.truncate(query_start);
-            }
-        }
-
-        // Build query string
-        let query_string = enabled_params
-            .iter()
-            .map(|p| {
-                format!(
-                    "{}={}",
-                    urlencoding::encode(&p.key),
-                    urlencoding::encode(&p.value)
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("&");
-
-        // Append query string
-        result.push('?');
-        result.push_str(&query_string);
-
-        result
-    }
-
     /// Apply authentication to a request builder and track the headers added
     fn apply_auth_with_tracking(
         &self,
@@ -1192,6 +1143,52 @@ fn oauth2_headers(oauth: &OAuth2Auth) -> Vec<(String, String)> {
         }
     }
     headers
+}
+
+/// The request target of `url` for a Digest response: its path and query
+/// as reqwest sends them, percent encoded and without the fragment.
+fn digest_uri(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(url) => match url.query() {
+            Some(query) => format!("{}?{query}", url.path()),
+            None => url.path().to_string(),
+        },
+        Err(_) => {
+            let url = url.split('#').next().unwrap_or(url);
+            url.find("://")
+                .map(|scheme_end| &url[scheme_end + 3..])
+                .and_then(|rest| rest.find(['/', '?']).map(|start| &rest[start..]))
+                .map(|target| {
+                    if target.starts_with('?') {
+                        format!("/{target}")
+                    } else {
+                        target.to_string()
+                    }
+                })
+                .unwrap_or_else(|| "/".to_string())
+        }
+    }
+}
+
+/// Whether the request is an urlencoded form from the editor, by its enabled
+/// Content-Type, parameters such as `; charset=UTF-8` aside. A .http request
+/// sends its body as written.
+fn is_urlencoded_form(request_data: &RequestData) -> bool {
+    request_data.http_file.is_none()
+        && request_data.headers.iter().any(|h| {
+            h.enabled
+                && h.key.eq_ignore_ascii_case("content-type")
+                && crate::domain::mime_type(&h.value) == "application/x-www-form-urlencoded"
+        })
+}
+
+/// Decode a urlencoded form key or value, with `+` as a space. Text that is
+/// not valid percent encoding stays as written rather than being dropped.
+fn form_decode(text: &str) -> String {
+    let spaced = text.replace('+', " ");
+    urlencoding::decode(&spaced)
+        .map(|decoded| decoded.into_owned())
+        .unwrap_or(spaced)
 }
 
 /// Whether a urlencoded body has file fields (`name=@path`), which are sent
@@ -1422,6 +1419,17 @@ mod tests {
         assert_eq!(
             error.notifications[0].level,
             crate::scripting::NotifyLevel::Error
+        );
+    }
+
+    #[test]
+    fn digest_uri_is_the_request_target() {
+        assert_eq!(digest_uri("https://h/a/b?x=1#frag"), "/a/b?x=1");
+        assert_eq!(digest_uri("https://h?x=1"), "/?x=1");
+        assert_eq!(digest_uri("https://h"), "/");
+        assert_eq!(
+            digest_uri("https://h/café/a b?q=x y&s='1'"),
+            "/caf%C3%A9/a%20b?q=x%20y&s=%271%27"
         );
     }
 

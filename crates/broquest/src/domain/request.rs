@@ -145,6 +145,20 @@ pub enum ScriptDialect {
     JetBrains,
 }
 
+impl RequestData {
+    /// Whether the request carries its body. HEAD never does. A GET does
+    /// only in a .http file, which sends its request as written, since the
+    /// editor keeps a body typed before the method changed to GET.
+    pub fn sends_body(&self) -> bool {
+        !self.body.is_empty()
+            && match self.method {
+                HttpMethod::Head => false,
+                HttpMethod::Get => self.http_file.is_some(),
+                _ => true,
+            }
+    }
+}
+
 impl Default for RequestData {
     fn default() -> Self {
         Self {
@@ -248,4 +262,163 @@ pub fn split_query(url: &str) -> (String, Vec<KeyValuePair>) {
     }
 
     (base_url, query_params)
+}
+
+/// Percent-encode text for a URL or form body. `{{variables}}` stay as they
+/// are, so they can still be resolved.
+pub fn encode_keeping_variables(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find("{{") {
+        let Some(end) = rest[start..].find("}}") else {
+            break;
+        };
+        out.push_str(&urlencoding::encode(&rest[..start]));
+        out.push_str(&rest[start..start + end + 2]);
+        rest = &rest[start + end + 2..];
+    }
+    out.push_str(&urlencoding::encode(rest));
+    out
+}
+
+/// `url` with the enabled `params` added to its query. A query already in the
+/// URL, as a script's `req.setUrl` may write, stays, and its keys win over
+/// parameters of the same name. A `#fragment` stays last.
+pub fn join_query(url: &str, params: &[KeyValuePair]) -> String {
+    join_query_with(url, params, |text| urlencoding::encode(text).into_owned())
+}
+
+/// [`join_query`] for a request whose variables are not resolved yet, as
+/// copied for another tool: `{{variables}}` stay as written.
+pub fn join_query_keeping_variables(url: &str, params: &[KeyValuePair]) -> String {
+    join_query_with(url, params, encode_keeping_variables)
+}
+
+fn join_query_with(url: &str, params: &[KeyValuePair], encode: impl Fn(&str) -> String) -> String {
+    let (before_fragment, fragment) = url.split_at(url.find('#').unwrap_or(url.len()));
+    let (base, query) = before_fragment
+        .split_once('?')
+        .unwrap_or((before_fragment, ""));
+    let query = query.trim_matches('&');
+
+    let url_keys: Vec<String> = query
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| {
+            // A form-style query writes a space as `+`.
+            let key = pair
+                .split_once('=')
+                .map_or(pair, |(key, _)| key)
+                .replace('+', " ");
+            urlencoding::decode(&key)
+                .map(|key| key.into_owned())
+                .unwrap_or(key)
+        })
+        .collect();
+
+    let added: Vec<String> = params
+        .iter()
+        .filter(|p| p.enabled && !p.key.is_empty() && !url_keys.contains(&p.key))
+        .map(|p| format!("{}={}", encode(&p.key), encode(&p.value)))
+        .collect();
+
+    if added.is_empty() {
+        return url.to_string();
+    }
+    let added = added.join("&");
+    if query.is_empty() {
+        format!("{base}?{added}{fragment}")
+    } else {
+        format!("{base}?{query}&{added}{fragment}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn param(key: &str, value: &str) -> KeyValuePair {
+        KeyValuePair {
+            key: key.to_string(),
+            value: value.to_string(),
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn query_goes_before_the_fragment() {
+        let params = [param("a", "1")];
+        assert_eq!(join_query("https://h/p", &params), "https://h/p?a=1");
+        assert_eq!(
+            join_query("https://h/p#top", &params),
+            "https://h/p?a=1#top"
+        );
+        assert_eq!(
+            join_query("https://h/p#top?x", &params),
+            "https://h/p?a=1#top?x"
+        );
+    }
+
+    #[test]
+    fn a_query_in_the_url_stays_and_its_keys_win() {
+        assert_eq!(
+            join_query("https://h/p?a=1#top", &[param("a", "1")]),
+            "https://h/p?a=1#top"
+        );
+        assert_eq!(
+            join_query(
+                "https://h/p?page=2&",
+                &[param("page", "1"), param("q", "a b")]
+            ),
+            "https://h/p?page=2&q=a%20b"
+        );
+    }
+
+    #[test]
+    fn a_plus_in_the_url_query_is_a_space() {
+        assert_eq!(
+            join_query("https://h/p?a+b=1", &[param("a b", "2")]),
+            "https://h/p?a+b=1"
+        );
+    }
+
+    #[test]
+    fn variables_can_stay_as_written() {
+        let params = [param("id", "{{id}}"), param("q", "a b")];
+        assert_eq!(
+            join_query_keeping_variables("{{base}}/items", &params),
+            "{{base}}/items?id={{id}}&q=a%20b"
+        );
+        assert_eq!(
+            join_query("https://h/items", &params[..1]),
+            "https://h/items?id=%7B%7Bid%7D%7D"
+        );
+    }
+
+    #[test]
+    fn disabled_and_nameless_params_are_left_out() {
+        let params = [
+            KeyValuePair {
+                enabled: false,
+                ..param("off", "1")
+            },
+            param("", "x"),
+        ];
+        assert_eq!(join_query("https://h/p?", &params), "https://h/p?");
+    }
+
+    #[test]
+    fn only_requests_that_carry_a_body_send_it() {
+        let request = |method, http_file| RequestData {
+            method,
+            body: "x".to_string(),
+            http_file,
+            ..Default::default()
+        };
+        assert!(request(HttpMethod::Delete, None).sends_body());
+        assert!(request(HttpMethod::Post, None).sends_body());
+        assert!(!request(HttpMethod::Get, None).sends_body());
+        assert!(request(HttpMethod::Get, Some(HttpFileOptions::default())).sends_body());
+        assert!(!request(HttpMethod::Head, Some(HttpFileOptions::default())).sends_body());
+    }
 }
