@@ -16,9 +16,8 @@ use gpui::{
     BackgroundExecutor, ClipboardItem, ClipboardReadError, CursorStyle, ForegroundExecutor,
     GraphicalEnvironment, Keymap, Menu, MenuItem, OwnedMenu, PathPromptOptions, Platform,
     PlatformDisplay, PlatformGestures, PlatformKeyboardLayout, PlatformKeyboardMapper,
-    PlatformTextSystem, PlatformWindow, ScreenCaptureSource, SystemNotification,
-    SystemNotificationResponse, Task, ThermalState, WindowAppearance, WindowButtonLayout,
-    WindowParams, WindowingRequest,
+    PlatformTextSystem, PlatformWindow, SystemNotification, SystemNotificationResponse, Task,
+    ThermalState, WindowAppearance, WindowButtonLayout, WindowParams, WindowingRequest,
 };
 use smallvec::SmallVec;
 
@@ -108,16 +107,6 @@ impl Platform for ExportPlatform {
 
     fn window_stack(&self) -> Option<Vec<AnyWindowHandle>> {
         self.inner.window_stack()
-    }
-
-    fn is_screen_capture_supported(&self) -> bool {
-        self.inner.is_screen_capture_supported()
-    }
-
-    fn screen_capture_sources(
-        &self,
-    ) -> oneshot::Receiver<Result<Vec<Rc<dyn ScreenCaptureSource>>>> {
-        self.inner.screen_capture_sources()
     }
 
     fn open_window(
@@ -258,6 +247,14 @@ impl Platform for ExportPlatform {
 
     fn on_validate_app_menu_command(&self, callback: Box<dyn FnMut(&dyn Action) -> bool>) {
         self.inner.on_validate_app_menu_command(callback)
+    }
+
+    fn text_scale_factor(&self) -> f32 {
+        self.inner.text_scale_factor()
+    }
+
+    fn on_text_scale_factor_change(&self, callback: Box<dyn FnMut()>) {
+        self.inner.on_text_scale_factor_change(callback)
     }
 
     fn thermal_state(&self) -> ThermalState {

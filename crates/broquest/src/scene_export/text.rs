@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use gpui::{
-    AtlasKey, AtlasTile, Bounds, DevicePixels, Font, FontId, FontMetrics, FontRun, GlyphId, Hsla,
-    LineLayout, MissingGlyphSink, Pixels, PlatformAtlas, PlatformTextSystem, RenderGlyphParams,
-    Size, TextRenderingMode,
+    AtlasKey, AtlasTextureId, AtlasTile, Bounds, DevicePixels, Font, FontId, FontMetrics, FontRun,
+    GlyphId, Hsla, LineLayout, MissingGlyphSink, Pixels, PlatformAtlas, PlatformTextSystem,
+    RenderGlyphParams, Size, TextRenderingMode,
 };
 
 use super::{RECORDER, glyph_key, tile_key};
@@ -220,5 +220,33 @@ impl PlatformAtlas for ExportAtlas {
             .tiles
             .retain(|_, recorded| recorded != key);
         self.inner.remove(key)
+    }
+
+    fn remove_where(&self, predicate: &mut dyn FnMut(&AtlasKey) -> bool) {
+        // The predicate is asked once per key, by the atlas itself, and what
+        // it removes is taken out of the recording afterwards.
+        let mut removed = Vec::new();
+        self.inner.remove_where(&mut |key| {
+            let remove = predicate(key);
+            if remove {
+                removed.push(key.clone());
+            }
+            remove
+        });
+        if !removed.is_empty() {
+            RECORDER
+                .lock()
+                .unwrap()
+                .tiles
+                .retain(|_, recorded| !removed.contains(recorded));
+        }
+    }
+
+    fn texture_bytes(&self, texture_id: AtlasTextureId) -> usize {
+        self.inner.texture_bytes(texture_id)
+    }
+
+    fn take_glyphs_invalidated(&self) -> bool {
+        self.inner.take_glyphs_invalidated()
     }
 }

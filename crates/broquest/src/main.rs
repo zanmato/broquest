@@ -230,7 +230,8 @@ fn main() {
                     screenshots::stage(scene, broquest_app.clone(), window, cx);
                 }
                 cx.new(|cx| gpui_kit::component::Root::new(broquest_app, window, cx))
-            })?;
+            })
+            .await?;
 
             Ok::<_, anyhow::Error>(())
         })

@@ -1106,16 +1106,19 @@ mod tests {
                 state.set_items(items, cx);
                 state
             });
-            let window = cx
-                .open_window(Default::default(), |window, cx| {
-                    let host = cx.new(|_| TreeHost {
-                        state: state.clone(),
-                    });
+            let window = cx.open_window(Default::default(), {
+                let state = state.clone();
+                move |window, cx| {
+                    let host = cx.new(|_| TreeHost { state });
                     cx.new(|cx| gpui_kit::component::Root::new(host, window, cx))
-                })
-                .expect("failed to open window");
+                }
+            });
             (state, window)
         });
+        let window = cx
+            .foreground_executor()
+            .block_test(window)
+            .expect("failed to open window");
         let mut cx = VisualTestContext::from_window(window.into(), cx);
         cx.run_until_parked();
 

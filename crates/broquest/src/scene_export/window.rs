@@ -462,6 +462,21 @@ impl PlatformWindow for ExportWindow {
         self.inner.text_input_state_changed(change)
     }
 
+    // `popup_host` is left at its default: GPUI does not export its type, so
+    // popups are drawn within the window, where the export records them.
+
+    fn can_preview_files(&self) -> bool {
+        self.inner.can_preview_files()
+    }
+
+    fn preview_file(
+        &self,
+        path: &std::path::Path,
+        dismiss_keystrokes: Vec<gpui::KeybindingKeystroke>,
+    ) {
+        self.inner.preview_file(path, dismiss_keystrokes)
+    }
+
     fn play_system_bell(&self) {
         self.inner.play_system_bell()
     }
