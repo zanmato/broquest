@@ -538,7 +538,7 @@ impl CollectionManager {
             data: CollectionData {
                 id: None,
                 name: collection_name,
-                path: collection_path.to_string_lossy().to_string(),
+                path: collection_dir.to_string_lossy().to_string(),
                 position: 0,
                 format: CollectionFormat::Broquest.as_db_str().to_string(),
                 default_environment: None,
@@ -1284,6 +1284,50 @@ mod tests {
                 },
             ],
         }
+    }
+
+    /// An opened collection is known by its folder, so saving it and its
+    /// requests writes into that folder.
+    #[gpui::test]
+    fn test_save_after_opening_collection(cx: &mut gpui::TestAppContext) {
+        let temp_dir = std::env::temp_dir().join("broquest_test_save_after_opening");
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+        let mut collection = make_collection_with_environments();
+        fs::write(
+            temp_dir.join("collection.toml"),
+            toml::to_string_pretty(&collection).unwrap(),
+        )
+        .unwrap();
+        let path = temp_dir.to_string_lossy().to_string();
+
+        let manager = cx.new(|_| CollectionManager::new());
+        manager.update(cx, |manager, cx| {
+            manager.load_collection_toml(&temp_dir, cx).unwrap();
+            let opened = manager.get_all_collections()[0].data.path.clone();
+            assert_eq!(opened, path);
+
+            collection.collection.name = "Renamed".to_string();
+            manager.save_collection(&collection, &opened, cx).unwrap();
+            let request = RequestData {
+                name: "Ping".to_string(),
+                ..Default::default()
+            };
+            manager
+                .save_request(&opened, &request, "Ping", None, cx)
+                .unwrap();
+            assert_eq!(
+                manager
+                    .read_collection_toml(&temp_dir)
+                    .unwrap()
+                    .collection
+                    .name,
+                "Renamed"
+            );
+        });
+        assert!(temp_dir.join("Ping.toml").is_file());
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 
     #[gpui::test]
