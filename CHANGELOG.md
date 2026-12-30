@@ -6,8 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 
-- Import Bruno collections. Opening a folder with a `bruno.json` converts it
-  into a new collection, and lists what could not be taken over
+- Import Bruno collections, with Import from in a new collection or by opening
+  a folder with a `bruno.json`. What could not be taken over is listed
 
 ### Fixes
 

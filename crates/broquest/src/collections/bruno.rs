@@ -12,7 +12,6 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::manager::sanitize_name;
 use super::types::{
     CollectionMeta, CollectionToml, EnvironmentToml, EnvironmentVariable, RequestToml,
 };
@@ -23,10 +22,8 @@ use crate::domain::{
 use crate::scripting::{ScriptContext, script_globals};
 
 /// What an import made of a Bruno collection.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct BrunoImport {
-    /// The folder of the new collection.
-    pub dir: PathBuf,
     pub requests: usize,
     /// What could not be taken over, each with the file it is about.
     pub warnings: Vec<String>,
@@ -37,31 +34,86 @@ pub fn is_bruno_collection(dir: &Path) -> bool {
     dir.join("bruno.json").is_file()
 }
 
-/// Convert the Bruno collection in `source` into a new folder in `parent`,
-/// named after the collection.
-pub fn import_bruno_collection(source: &Path, parent: &Path) -> Result<BrunoImport> {
-    let converted = convert(source)?;
-    let name = &converted.toml.collection.name;
-    let dir = parent.join(sanitize_name(name));
-    if dir.exists() {
-        anyhow::bail!("{} already exists", dir.display());
+/// The name of the Bruno collection in `source`, or why it can't be imported.
+pub(super) fn bruno_collection_name(source: &Path) -> Result<String> {
+    Ok(collection_name(source, &read_config(source)?))
+}
+
+/// Convert the Bruno collection in `source` into `dir`, which has to be new or
+/// empty. What `form` has, the collection as filled in by the user, comes
+/// before what Bruno has.
+pub(super) fn import_bruno_collection(
+    source: &Path,
+    dir: &Path,
+    form: CollectionToml,
+) -> Result<BrunoImport> {
+    let mut converted = convert(source)?;
+    fill_in(&mut converted.toml, form);
+    let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) else {
+        anyhow::bail!("{} can't hold a collection", dir.display());
+    };
+    if dir.exists() && !is_empty_dir(dir) {
+        anyhow::bail!("{} is not an empty folder", dir.display());
     }
     // Written under another name first, so that a failure leaves no half
     // collection behind.
-    let partial = parent.join(format!(".{}.importing", sanitize_name(name)));
-    fs::create_dir(&partial).with_context(|| format!("Failed to create {}", partial.display()))?;
+    let partial = parent.join(format!(".{}.importing", name.to_string_lossy()));
+    fs::create_dir_all(parent)
+        .and_then(|()| fs::create_dir(&partial))
+        .with_context(|| format!("Failed to create {}", partial.display()))?;
     let written = write(&converted, &partial).and_then(|()| {
-        fs::rename(&partial, &dir).with_context(|| format!("Failed to create {}", dir.display()))
+        // Fails when the folder has got files since it was looked at.
+        if dir.exists() {
+            fs::remove_dir(dir)?;
+        }
+        fs::rename(&partial, dir).with_context(|| format!("Failed to create {}", dir.display()))
     });
     if let Err(error) = written {
         fs::remove_dir_all(&partial).ok();
         return Err(error);
     }
     Ok(BrunoImport {
-        dir,
         requests: converted.requests.len(),
         warnings: converted.warnings,
     })
+}
+
+pub(super) fn is_empty_dir(dir: &Path) -> bool {
+    fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none())
+}
+
+/// Put what the user filled in for the new collection over the converted one.
+fn fill_in(toml: &mut CollectionToml, form: CollectionToml) {
+    let collection = &mut toml.collection;
+    if !form.collection.name.trim().is_empty() {
+        collection.name = form.collection.name;
+    }
+    collection.docs = form.collection.docs.or(collection.docs.take());
+    collection.auth = form.collection.auth.or(collection.auth.take());
+    collection.vars = merge(&collection.vars, form.collection.vars, false);
+    toml.environments
+        .retain(|env| !form.environments.iter().any(|own| own.name == env.name));
+    toml.environments.extend(form.environments);
+}
+
+fn read_config(source: &Path) -> Result<serde_json::Value> {
+    if !is_bruno_collection(source) {
+        if super::find_opencollection_file(source).is_some() {
+            anyhow::bail!("this collection needs no import, use Open Collection for it");
+        }
+        anyhow::bail!("{} has no bruno.json", source.display());
+    }
+    let config = fs::read_to_string(source.join("bruno.json"))?;
+    serde_json::from_str(&config).context("bruno.json is not valid")
+}
+
+fn collection_name(source: &Path, config: &serde_json::Value) -> String {
+    match config["name"].as_str().unwrap_or_default().trim() {
+        "" => source
+            .file_name()
+            .map_or("Bruno".into(), |name| name.to_string_lossy().to_string()),
+        name => name.to_string(),
+    }
 }
 
 struct Converted {
@@ -150,18 +202,10 @@ fn read_optional(path: &Path, warn: &mut Warnings) -> Option<BruFile> {
 }
 
 fn convert(source: &Path) -> Result<Converted> {
-    let config = fs::read_to_string(source.join("bruno.json"))?;
-    let config: serde_json::Value =
-        serde_json::from_str(&config).context("bruno.json is not valid")?;
+    let config = read_config(source)?;
+    let name = collection_name(source, &config);
     let mut warnings = Vec::new();
 
-    let name = config["name"].as_str().unwrap_or_default().trim();
-    let name = match name {
-        "" => source
-            .file_name()
-            .map_or("Bruno".into(), |name| name.to_string_lossy().to_string()),
-        name => name.to_string(),
-    };
     if config["proxy"]["enabled"] == true || config["proxy"]["enabled"] == "true" {
         warnings.push("bruno.json: the proxy is not taken over".to_string());
     }
@@ -834,7 +878,7 @@ fn environments(dir: &Path, warnings: &mut Vec<String>) -> Result<Vec<Environmen
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::collections::CollectionManager;
+    use crate::collections::{CollectionManager, create_empty_collection};
 
     /// Imports a collection of `files`, and gives its warnings, its
     /// collection.toml and its requests by path, as read back from disk.
@@ -849,18 +893,18 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, content).unwrap();
         }
-        let import = import_bruno_collection(&source, &dir).unwrap();
-        assert_eq!(import.dir, dir.join("Shop"));
+        let target = dir.join("new/Shop");
+        let import = import_bruno_collection(&source, &target, create_empty_collection()).unwrap();
 
         let toml = CollectionManager::new()
-            .read_collection_toml(&import.dir)
+            .read_collection_toml(&target)
             .unwrap();
-        let (root, groups) = CollectionManager::load_collection_structure(&import.dir).unwrap();
+        let (root, groups) = CollectionManager::load_collection_structure(&target).unwrap();
         let requests: HashMap<_, _> = root
             .into_iter()
             .chain(groups.into_values().flat_map(|group| group.requests))
             .map(|(path, request)| {
-                let path = Path::new(&path).strip_prefix(&import.dir).unwrap();
+                let path = Path::new(&path).strip_prefix(&target).unwrap();
                 (path.to_string_lossy().to_string(), request)
             })
             .collect();
@@ -1063,15 +1107,68 @@ mod tests {
     }
 
     #[test]
-    fn an_existing_folder_is_left_alone() {
+    fn only_a_new_or_empty_folder_is_written_to() {
         let dir = std::env::temp_dir().join(format!("broquest-bruno-{}", fastrand::u64(..)));
         let source = dir.join("source");
         fs::create_dir_all(&source).unwrap();
-        fs::create_dir_all(dir.join("Shop")).unwrap();
+        fs::create_dir_all(dir.join("empty")).unwrap();
         fs::write(source.join("bruno.json"), r#"{"name": "Shop"}"#).unwrap();
-        let error = import_bruno_collection(&source, &dir).unwrap_err();
-        assert!(error.to_string().ends_with("already exists"), "{error}");
+        let import = |to: &Path| import_bruno_collection(&source, to, create_empty_collection());
+
+        let error = import(&source).unwrap_err().to_string();
+        assert!(error.ends_with("is not an empty folder"), "{error}");
+        assert_eq!(fs::read_dir(&source).unwrap().count(), 1);
+        import(&dir.join("empty")).unwrap();
+        assert!(dir.join("empty/collection.toml").exists());
+        // Nothing is left of the folder it was written to first.
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
         fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn what_the_user_filled_in_comes_first() {
+        let environment = |name: &str, value: &str| EnvironmentToml {
+            name: name.to_string(),
+            variables: HashMap::from([(
+                "v".to_string(),
+                EnvironmentVariable {
+                    value: value.to_string(),
+                    secret: false,
+                    temporary: false,
+                },
+            )]),
+        };
+        let toml = |name: &str, docs: Option<&str>, vars, environments| CollectionToml {
+            collection: CollectionMeta {
+                name: name.to_string(),
+                docs: docs.map(str::to_string),
+                vars,
+                ..create_empty_collection().collection
+            },
+            environments,
+        };
+        let mut converted = toml(
+            "Bruno",
+            Some("docs"),
+            vec![pair("a", "bruno", true), pair("b", "bruno", true)],
+            vec![environment("dev", "bruno"), environment("prod", "bruno")],
+        );
+        let form = toml(
+            "Mine",
+            None,
+            vec![pair("b", "form", true)],
+            vec![environment("dev", "form")],
+        );
+        fill_in(&mut converted, form);
+        assert_eq!(converted.collection.name, "Mine");
+        assert_eq!(converted.collection.docs.as_deref(), Some("docs"));
+        assert_eq!(
+            converted.collection.vars,
+            [pair("a", "bruno", true), pair("b", "form", true)]
+        );
+        assert_eq!(
+            converted.environments,
+            [environment("prod", "bruno"), environment("dev", "form")]
+        );
     }
 }

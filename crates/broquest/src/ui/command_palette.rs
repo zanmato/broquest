@@ -665,7 +665,7 @@ fn build_commands(context: PaletteContext, cx: &App) -> Vec<CommandItem> {
             "New Collection",
             "Collection",
             CommandType::NewCollection,
-            &["create"],
+            &["create", "import", "bruno", "openapi", "wsdl"],
         ),
         command(
             "Open Collection",

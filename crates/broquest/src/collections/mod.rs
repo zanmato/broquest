@@ -16,7 +16,7 @@ mod types;
 mod vars_view;
 mod wsdl;
 
-pub use bruno::{import_bruno_collection, is_bruno_collection};
+pub use bruno::is_bruno_collection;
 pub(crate) use collection_editor::CONTEXT as COLLECTION_EDITOR_CONTEXT;
 pub use collection_editor::*;
 pub use format::*;

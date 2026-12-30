@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::ui::resizable::{h_resizable, resizable_panel};
 use gpui::{
@@ -10,7 +10,6 @@ use gpui::{
 use gpui_kit::component::{
     ActiveTheme, Icon, Sizable as _, ThemeRegistry, TitleBar, WindowExt,
     button::{Button, ButtonVariants as _},
-    dialog::{DialogClose, DialogFooter},
     global_state::GlobalState,
     h_flex,
     kbd::Kbd,
@@ -30,7 +29,7 @@ use crate::{
     app_settings::AppSettings,
     collections::{
         CollectionFormat, CollectionManager, CollectionManagerEvent, CollectionsPanel,
-        import_bruno_collection, is_bruno_collection,
+        is_bruno_collection,
     },
     domain::{AuthType, HttpMethod, RequestData},
     history::HistoryPanel,
@@ -50,39 +49,6 @@ pub(crate) const PANEL_GAP: gpui::Pixels = px(6.);
 /// Width of the icon rail on the left edge of the sidebar card. It is the
 /// only part of the sidebar that stays visible while collapsed.
 pub(crate) const SIDEBAR_RAIL_WIDTH: gpui::Pixels = px(42.);
-
-/// List what a Bruno import could not take over.
-fn show_import_warnings(warnings: Vec<String>, window: &mut Window, cx: &mut App) {
-    let warnings: Vec<SharedString> = warnings.into_iter().map(Into::into).collect();
-    window.open_dialog(cx, move |dialog, _, cx| {
-        dialog
-            .title("Imported with some changes")
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Broquest could not take over everything from Bruno:"),
-            )
-            .child(
-                v_flex()
-                    .id("import-warnings")
-                    .max_h(px(320.))
-                    .overflow_y_scroll()
-                    .gap_2()
-                    .text_sm()
-                    .children(warnings.iter().map(|warning| div().child(warning.clone()))),
-            )
-            .footer(
-                DialogFooter::new().child(
-                    DialogClose::new().child(
-                        Button::new("import-warnings-close")
-                            .primary()
-                            .label("Close"),
-                    ),
-                ),
-            )
-    });
-}
 
 actions!(
     broquest_app,
@@ -583,8 +549,8 @@ impl BroquestApp {
         .detach();
     }
 
-    /// Open the collection in `dir_path`, whichever format it is in. A Bruno
-    /// collection is converted into a folder of the user's choice first.
+    /// Open the collection in `dir_path`, whichever format it is in. For
+    /// a Bruno collection that is a new collection to import it into.
     fn open_collection(&mut self, dir_path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         // Prefer OpenCollection (opencollection.yml) when present, otherwise
         // the native collection.toml.
@@ -593,7 +559,9 @@ impl BroquestApp {
         } else if dir_path.join("collection.toml").exists() {
             CollectionFormat::Broquest
         } else if is_bruno_collection(dir_path) {
-            self.import_bruno_collection(dir_path.to_path_buf(), window, cx);
+            self.editor_panel.update(cx, |panel, cx| {
+                panel.create_and_add_bruno_import_tab(dir_path, window, cx);
+            });
             return;
         } else if crate::collections::is_http_collection(dir_path) {
             CollectionFormat::Http
@@ -663,63 +631,6 @@ impl BroquestApp {
                 .await
                 .log_err()
                 .ok();
-        })
-        .detach();
-    }
-
-    /// Ask where to save the Bruno collection in `source` in Broquest's own
-    /// format, convert it and open the result. The Bruno files are not changed.
-    fn import_bruno_collection(
-        &mut self,
-        source: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        window.push_notification(
-            "This is a Bruno collection. Select a folder to save the converted copy in.",
-            cx,
-        );
-        let path = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Save the converted collection here".into()),
-        });
-
-        cx.spawn_in(window, async move |this, window| {
-            let path = path.await.ok()?.ok()??;
-            let parent = path.first()?.clone();
-            let result = window
-                .background_executor()
-                .spawn(async move { import_bruno_collection(&source, &parent) })
-                .await;
-            this.update_in(window, |app, window, cx| match result {
-                Ok(import) => {
-                    tracing::info!(
-                        "Imported {} requests from Bruno to {}",
-                        import.requests,
-                        import.dir.display()
-                    );
-                    app.open_collection(&import.dir, window, cx);
-                    if !import.warnings.is_empty() {
-                        show_import_warnings(import.warnings, window, cx);
-                    }
-                }
-                Err(e) => {
-                    tracing::error!("Failed to import the Bruno collection: {:#}", e);
-                    window.push_notification(
-                        (
-                            NotificationType::Error,
-                            SharedString::from(format!(
-                                "Failed to import the Bruno collection: {e:#}"
-                            )),
-                        ),
-                        cx,
-                    );
-                }
-            })
-            .log_err()
-            .ok()
         })
         .detach();
     }

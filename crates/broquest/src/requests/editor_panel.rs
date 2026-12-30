@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use gpui::{
     App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
@@ -21,6 +22,7 @@ use crate::app_events::AppEvent;
 use crate::app_settings::AppSettings;
 use crate::collections::{
     CollectionEditor, CollectionManager, CollectionManagerEvent, CollectionToml, GroupEditor,
+    create_empty_collection,
 };
 use crate::domain::{HttpMethod, RequestData};
 use crate::session::SessionTab;
@@ -276,7 +278,6 @@ impl EditorPanel {
     }
 
     /// The editor of the active tab, when it is a collection.
-    #[cfg(feature = "screenshots")]
     pub(crate) fn active_collection_editor(&self) -> Option<Entity<CollectionEditor>> {
         match self.tabs.get(self.active_tab_ix)? {
             TabType::Collection(tab) => Some(tab.collection_editor.clone()),
@@ -569,6 +570,22 @@ impl EditorPanel {
                     collection_path
                 );
             }
+        }
+    }
+
+    /// Add a tab for a new collection, set to import the Bruno collection in
+    /// `source`.
+    pub fn create_and_add_bruno_import_tab(
+        &mut self,
+        source: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.create_and_add_collection_tab(create_empty_collection(), String::new(), window, cx);
+        if let Some(editor) = self.active_collection_editor() {
+            editor.update(cx, |editor, cx| {
+                editor.select_bruno_import(source, window, cx);
+            });
         }
     }
 

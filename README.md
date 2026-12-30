@@ -101,9 +101,10 @@ to `http-client.env.json`, with values that came from
 
 ## Bruno collections
 
-Opening a folder with a `bruno.json` converts it. Broquest asks for a folder
-to save the converted collection in, and leaves the Bruno files as they are.
-Collections in Bruno's OpenCollection format open directly instead.
+To import a Bruno collection, create a new collection and choose Bruno under
+Import from. Opening a folder with a `bruno.json` leads there too. Saving
+converts the collection into the path you pick, and leaves the Bruno files as
+they are. Collections in Bruno's OpenCollection format open directly instead.
 
 - Nested folders become one group each, so `orders/v1` is `orders - v1`.
 - Headers, scripts and tests of the collection and its folders are copied into

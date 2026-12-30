@@ -6,8 +6,9 @@ use gpui::{
 use gpui_kit::component::{
     ActiveTheme, Icon, IndexPath, Sizable as _, StyledExt, WindowExt,
     button::{Button, ButtonVariants as _},
+    dialog::{DialogClose, DialogFooter},
     h_flex,
-    input::{Editor, EditorState, Input, InputState},
+    input::{Editor, EditorState, Input, InputEvent, InputState},
     kbd::Kbd,
     notification::NotificationType,
     scroll::ScrollableElement,
@@ -17,7 +18,12 @@ use gpui_kit::component::{
     text, v_flex,
 };
 
-use super::manager::{CollectionManager, CollectionManagerEvent, EnvironmentSettings};
+use std::path::{Path, PathBuf};
+
+use super::bruno::{BrunoImport, bruno_collection_name, import_bruno_collection, is_empty_dir};
+use super::manager::{
+    CollectionManager, CollectionManagerEvent, EnvironmentSettings, sanitize_name,
+};
 use super::openapi::OpenAPIImporter;
 use super::types::{CollectionMeta, CollectionToml};
 
@@ -39,11 +45,17 @@ enum ImportKind {
     None,
     OpenApi,
     Wsdl,
+    Bruno,
 }
 
 impl ImportKind {
     fn all() -> Vec<ImportKind> {
-        vec![ImportKind::None, ImportKind::OpenApi, ImportKind::Wsdl]
+        vec![
+            ImportKind::None,
+            ImportKind::OpenApi,
+            ImportKind::Wsdl,
+            ImportKind::Bruno,
+        ]
     }
 
     fn label(&self) -> &'static str {
@@ -51,6 +63,7 @@ impl ImportKind {
             ImportKind::None => "No import",
             ImportKind::OpenApi => "OpenAPI",
             ImportKind::Wsdl => "WSDL / SOAP",
+            ImportKind::Bruno => "Bruno",
         }
     }
 }
@@ -68,6 +81,87 @@ impl SelectItem for ImportKind {
 }
 
 actions!(collection_editor, [Save, ToggleDocsEdit]);
+
+/// Keep the collection and its environment settings for the next start.
+fn remember_collection(
+    name: String,
+    path: String,
+    format: super::CollectionFormat,
+    settings: EnvironmentSettings,
+    cx: &mut App,
+) {
+    let app_database = AppDatabase::global(cx).clone();
+    cx.spawn(async move |_| {
+        app_database
+            .save_collection(&CollectionData {
+                id: None,
+                name,
+                path: path.clone(),
+                position: 2,
+                format: format.as_db_str().to_string(),
+                default_environment: None,
+                require_environment: false,
+                created_at: chrono::Utc::now(),
+                updated_at: chrono::Utc::now(),
+            })
+            .await
+            .log_err()?;
+        // The row exists now, also for a new collection.
+        app_database
+            .save_environment_settings(
+                &path,
+                settings.default_environment.as_deref(),
+                settings.require_environment,
+            )
+            .await
+            .log_err()
+    })
+    .detach();
+}
+
+fn notify_bruno_error(error: &anyhow::Error, window: &mut Window, cx: &mut App) {
+    tracing::error!("Failed to import the Bruno collection: {error:#}");
+    window.push_notification(
+        (
+            NotificationType::Error,
+            SharedString::from(format!("Failed to import the Bruno collection: {error:#}")),
+        ),
+        cx,
+    );
+}
+
+/// List what a Bruno import could not take over.
+fn show_import_warnings(warnings: Vec<String>, window: &mut Window, cx: &mut App) {
+    let warnings: Vec<SharedString> = warnings.into_iter().map(Into::into).collect();
+    window.open_dialog(cx, move |dialog, _, cx| {
+        dialog
+            .title("Imported with some changes")
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Broquest could not take over everything from Bruno:"),
+            )
+            .child(
+                v_flex()
+                    .id("import-warnings")
+                    .max_h(px(320.))
+                    .overflow_y_scroll()
+                    .gap_2()
+                    .text_sm()
+                    .children(warnings.iter().map(|warning| div().child(warning.clone()))),
+            )
+            .footer(
+                DialogFooter::new().child(
+                    DialogClose::new().child(
+                        Button::new("import-warnings-close")
+                            .primary()
+                            .label("Close"),
+                    ),
+                ),
+            )
+    });
+}
 
 pub struct CollectionEditor {
     active_tab: usize,
@@ -96,6 +190,8 @@ pub struct CollectionEditor {
     /// auth, ignoring the spec's per operation security.
     openapi_inherit_all: bool,
     wsdl_spec_input: Entity<InputState>,
+    /// The folder of the Bruno collection to import.
+    bruno_folder_input: Entity<InputState>,
     // Save this collection in Bruno's OpenCollection (YAML) format instead of
     // broquest's native TOML.
     use_opencollection: bool,
@@ -190,13 +286,15 @@ impl CollectionEditor {
 
         let openapi_spec_input = cx.new(|cx| InputState::new(window, cx));
         let wsdl_spec_input = cx.new(|cx| InputState::new(window, cx));
+        let bruno_folder_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Folder with a bruno.json"));
+        // Bruno collections are converted into a new collection.
+        let mut import_kinds = ImportKind::all();
+        if !collection_path.is_empty() {
+            import_kinds.retain(|kind| *kind != ImportKind::Bruno);
+        }
         let import_select = cx.new(|cx| {
-            SelectState::new(
-                ImportKind::all(),
-                Some(IndexPath::default().row(0)),
-                window,
-                cx,
-            )
+            SelectState::new(import_kinds, Some(IndexPath::default().row(0)), window, cx)
         });
 
         // Collection vars editor (editable key/value list) + read-only runtime
@@ -278,6 +376,7 @@ impl CollectionEditor {
             openapi_spec_path: None,
             openapi_inherit_all: false,
             wsdl_spec_input,
+            bruno_folder_input,
             use_opencollection: false,
             require_environment: false,
             _subscriptions: vec![manager_subscription, auth_subscription],
@@ -465,7 +564,7 @@ impl CollectionEditor {
             )
             .child(
                 // Import section: a single dropdown (No import / OpenAPI /
-                // WSDL) with the relevant input shown below the selection.
+                // WSDL / Bruno) with the relevant input shown below the selection.
                 v_flex()
                     .gap_2()
                     .child(
@@ -507,6 +606,24 @@ impl CollectionEditor {
                     })
                     .when(import_kind == ImportKind::Wsdl, |this| {
                         this.child(h_flex().child(Input::new(&self.wsdl_spec_input)))
+                    })
+                    .when(import_kind == ImportKind::Bruno, |this| {
+                        this.child(
+                            h_flex()
+                                .gap_2()
+                                .child(Input::new(&self.bruno_folder_input))
+                                .child(
+                                    Button::new("browse-bruno")
+                                        .outline()
+                                        .icon(IconName::FolderOpen)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.handle_browse_bruno_folder(window, cx)
+                                        })),
+                                ),
+                        )
+                        .child(div().text_xs().text_color(label_color).child(
+                            "Saving converts the collection into the path below. The Bruno files are not changed.",
+                        ))
                     }),
             )
             .child(
@@ -545,6 +662,8 @@ impl CollectionEditor {
                             .text_color(cx.theme().muted_foreground)
                             .child(format.description()),
                     ),
+                // Bruno collections are converted to the native format.
+                None if import_kind == ImportKind::Bruno => v_flex(),
                 // A new collection picks one (kept at the bottom of the form).
                 None => v_flex().gap_2().child(
                     h_flex().gap_2().items_center().child(
@@ -755,6 +874,17 @@ impl CollectionEditor {
             )
     }
 
+    /// The environment settings as filled in.
+    fn environment_settings(&self, cx: &App) -> EnvironmentSettings {
+        EnvironmentSettings {
+            default_environment: self
+                .environment_editor
+                .read(cx)
+                .default_environment_name(cx),
+            require_environment: self.require_environment,
+        }
+    }
+
     // Event handlers
     fn handle_save_collection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let collection_data = self.get_collection_data_for_save(cx);
@@ -774,6 +904,11 @@ impl CollectionEditor {
             return;
         }
 
+        if self.selected_import(cx) == ImportKind::Bruno {
+            self.import_from_bruno(collection_data, current_path, window, cx);
+            return;
+        }
+
         // An existing collection keeps its format.
         let existing_format = CollectionManager::global(cx)
             .read(cx)
@@ -785,44 +920,16 @@ impl CollectionEditor {
             _ => super::CollectionFormat::Broquest,
         };
 
-        let environment_settings = EnvironmentSettings {
-            default_environment: self
-                .environment_editor
-                .read(cx)
-                .default_environment_name(cx),
-            require_environment: self.require_environment,
-        };
+        let environment_settings = self.environment_settings(cx);
 
         // Save to database first to get proper ID
-        let app_database = AppDatabase::global(cx).clone();
-        let collection_data_clone = collection_data.clone();
-        let current_path_clone = current_path.clone();
-        let settings_for_db = environment_settings.clone();
-
-        cx.spawn(async move |_, _| {
-            app_database
-                .save_collection(&CollectionData {
-                    id: None,
-                    name: collection_data_clone.collection.name.clone(),
-                    path: current_path_clone.clone(),
-                    position: 2,
-                    format: format.as_db_str().to_string(),
-                    default_environment: None,
-                    require_environment: false,
-                    created_at: chrono::Utc::now(),
-                    updated_at: chrono::Utc::now(),
-                })
-                .await?;
-            // The row exists now, also for a new collection.
-            app_database
-                .save_environment_settings(
-                    &current_path_clone,
-                    settings_for_db.default_environment.as_deref(),
-                    settings_for_db.require_environment,
-                )
-                .await
-        })
-        .detach();
+        remember_collection(
+            collection_data.collection.name.clone(),
+            current_path.clone(),
+            format,
+            environment_settings.clone(),
+            cx,
+        );
 
         let use_opencollection = self.use_opencollection;
         let manager = CollectionManager::global(cx);
@@ -874,7 +981,8 @@ impl CollectionEditor {
                         }
                         self.reset_import_selection(window, cx);
                     }
-                    ImportKind::None => {}
+                    // Bruno has its own way of saving, above.
+                    ImportKind::None | ImportKind::Bruno => {}
                 }
 
                 // Show success notification
@@ -910,6 +1018,9 @@ impl CollectionEditor {
         self.wsdl_spec_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
         });
+        self.bruno_folder_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+        });
         self.import_select.update(cx, |select, cx| {
             select.set_selected_index(Some(IndexPath::default().row(0)), window, cx);
         });
@@ -924,23 +1035,203 @@ impl CollectionEditor {
             prompt: Some("Select a directory for the collection".into()),
         });
 
-        let directory_input = self.path_input.clone();
-        cx.spawn_in(window, async move |_, window| {
-            if let Some(path) = path.await.ok()?.ok()?
-                && let Some(dir_path) = path.first()
-                && let Some(dir_str) = dir_path.to_str()
-            {
-                window
-                    .update(|window, cx| {
-                        directory_input.update(cx, |input, cx| {
-                            input.set_value(dir_str.to_string(), window, cx);
-                        });
-                    })
-                    .ok();
-            }
-            Some(())
+        cx.spawn_in(window, async move |this, window| {
+            let path = path.await.ok()?.ok()??;
+            let dir = path.first()?.clone();
+            this.update_in(window, |this, window, cx| {
+                this.set_collection_dir(dir, window, cx);
+            })
+            .log_err()
+            .ok()
         })
         .detach();
+    }
+
+    /// Fill in the folder picked for the collection.
+    fn set_collection_dir(
+        &mut self,
+        mut dir: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // An import needs a folder of its own, so in one with files it gets a
+        // new folder named after the collection.
+        let name = sanitize_name(self.name_input.read(cx).value().trim());
+        if self.selected_import(cx) == ImportKind::Bruno && !name.is_empty() && !is_empty_dir(&dir)
+        {
+            dir.push(name);
+        }
+        self.path_input.update(cx, |input, cx| {
+            input.set_value(dir.to_string_lossy().to_string(), window, cx);
+        });
+    }
+
+    fn handle_browse_bruno_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Select Bruno collection".into()),
+        });
+
+        cx.spawn_in(window, async move |this, window| {
+            let path = path.await.ok()?.ok()??;
+            let source = path.first()?.clone();
+            this.update_in(window, |this, window, cx| {
+                this.set_bruno_folder(&source, window, cx);
+            })
+            .log_err()
+            .ok()
+        })
+        .detach();
+    }
+
+    fn set_name(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.name_input.update(cx, |input, cx| {
+            input.set_value(name, window, cx);
+            // Only typing emits this, and the tab's title follows it.
+            cx.emit(InputEvent::Change);
+        });
+    }
+
+    /// Fill in the Bruno collection to import, and its name when the new
+    /// collection has none.
+    fn set_bruno_folder(&mut self, source: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let name = match bruno_collection_name(source) {
+            Ok(name) => name,
+            Err(e) => {
+                notify_bruno_error(&e, window, cx);
+                return;
+            }
+        };
+        self.bruno_folder_input.update(cx, |input, cx| {
+            input.set_value(source.to_string_lossy().to_string(), window, cx);
+        });
+        if self.name_input.read(cx).value().trim().is_empty() {
+            self.set_name(name, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Set the form to import the Bruno collection in `source`.
+    pub(crate) fn select_bruno_import(
+        &mut self,
+        source: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.import_select.update(cx, |select, cx| {
+            select.set_selected_value(&ImportKind::Bruno, window, cx);
+        });
+        self.set_bruno_folder(source, window, cx);
+    }
+
+    /// Convert the picked Bruno collection into `path` and show the result in
+    /// this editor.
+    fn import_from_bruno(
+        &mut self,
+        form: CollectionToml,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let source = self.bruno_folder_input.read(cx).value().trim().to_string();
+        if source.is_empty() {
+            window.push_notification(
+                (
+                    NotificationType::Error,
+                    "Select the folder of the Bruno collection to import.",
+                ),
+                cx,
+            );
+            return;
+        }
+
+        cx.spawn_in(window, async move |this, window| {
+            let dir = PathBuf::from(&path);
+            let result = window
+                .background_executor()
+                .spawn(async move { import_bruno_collection(Path::new(&source), &dir, form) })
+                .await;
+            this.update_in(window, |this, window, cx| {
+                let loaded = result.and_then(|import| {
+                    let toml = CollectionManager::global(cx).update(cx, |manager, cx| {
+                        manager.load_collection_toml(Path::new(&path), cx)
+                    })?;
+                    Ok((import, toml))
+                });
+                match loaded {
+                    Ok((import, toml)) => this.show_bruno_import(import, toml, path, window, cx),
+                    Err(e) => notify_bruno_error(&e, window, cx),
+                }
+            })
+            .log_err()
+            .ok()
+        })
+        .detach();
+    }
+
+    /// Edit the collection an import has made, and list what it left out.
+    fn show_bruno_import(
+        &mut self,
+        import: BrunoImport,
+        toml: CollectionToml,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let collection = &toml.collection;
+        let settings = self.environment_settings(cx);
+        remember_collection(
+            collection.name.clone(),
+            path.clone(),
+            super::CollectionFormat::Broquest,
+            settings.clone(),
+            cx,
+        );
+        CollectionManager::global(cx).update(cx, |manager, cx| {
+            manager.set_environment_settings(&path, settings, cx);
+        });
+        // Secrets are not in the files, and loading the environments below
+        // clears the ones that were filled in.
+        self.environment_editor
+            .read(cx)
+            .save_secrets(&collection.name, cx)
+            .log_err()
+            .ok();
+
+        self.set_name(collection.name.clone(), window, cx);
+        self.docs_input.update(cx, |input, cx| {
+            input.set_value(collection.docs.clone().unwrap_or_default(), window, cx);
+        });
+        self.auth_editor.update(cx, |editor, cx| {
+            let auth = collection.auth.clone().unwrap_or(AuthType::None);
+            editor.set_auth(&auth, window, cx);
+        });
+        self.vars_editor.update(cx, |editor, cx| {
+            editor.set_pairs(&collection.vars, window, cx);
+        });
+        self.vars_view.update(cx, |view, cx| {
+            view.set_collection(Some(path.clone()), cx);
+        });
+        self.reload_environments(&path, window, cx);
+        self.collection_path = path;
+        self.collection_data = toml;
+        self.reset_import_selection(window, cx);
+
+        window.push_notification(
+            (
+                NotificationType::Success,
+                SharedString::from(match import.requests {
+                    1 => "Imported 1 request from Bruno.".to_string(),
+                    n => format!("Imported {n} requests from Bruno."),
+                }),
+            ),
+            cx,
+        );
+        if !import.warnings.is_empty() {
+            show_import_warnings(import.warnings, window, cx);
+        }
     }
 
     fn handle_browse_spec_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
