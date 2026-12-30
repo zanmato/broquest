@@ -1,5 +1,6 @@
 //! Collection management module
 
+mod bruno;
 pub(crate) mod collection_editor;
 mod format;
 pub(crate) mod group_editor;
@@ -15,6 +16,7 @@ mod types;
 mod vars_view;
 mod wsdl;
 
+pub use bruno::{import_bruno_collection, is_bruno_collection};
 pub(crate) use collection_editor::CONTEXT as COLLECTION_EDITOR_CONTEXT;
 pub use collection_editor::*;
 pub use format::*;

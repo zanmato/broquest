@@ -2,6 +2,7 @@
 members = [
     "crates/app-update",
     "crates/broquest",
+    "crates/bru",
     "crates/http-file",
     "crates/tree-sitter-url",
     "crates/vsx-themes",

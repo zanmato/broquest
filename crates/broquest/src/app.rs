@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use crate::ui::resizable::{h_resizable, resizable_panel};
 use gpui::{
     Action, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable,
@@ -8,6 +10,7 @@ use gpui::{
 use gpui_kit::component::{
     ActiveTheme, Icon, Sizable as _, ThemeRegistry, TitleBar, WindowExt,
     button::{Button, ButtonVariants as _},
+    dialog::{DialogClose, DialogFooter},
     global_state::GlobalState,
     h_flex,
     kbd::Kbd,
@@ -25,7 +28,10 @@ use crate::{
     app_database::{AppDatabase, CollectionData, UserSetting},
     app_events::AppEvent,
     app_settings::AppSettings,
-    collections::{CollectionManager, CollectionManagerEvent, CollectionsPanel},
+    collections::{
+        CollectionFormat, CollectionManager, CollectionManagerEvent, CollectionsPanel,
+        import_bruno_collection, is_bruno_collection,
+    },
     domain::{AuthType, HttpMethod, RequestData},
     history::HistoryPanel,
     requests::{EditorPanel, OpenTabsPanel},
@@ -44,6 +50,39 @@ pub(crate) const PANEL_GAP: gpui::Pixels = px(6.);
 /// Width of the icon rail on the left edge of the sidebar card. It is the
 /// only part of the sidebar that stays visible while collapsed.
 pub(crate) const SIDEBAR_RAIL_WIDTH: gpui::Pixels = px(42.);
+
+/// List what a Bruno import could not take over.
+fn show_import_warnings(warnings: Vec<String>, window: &mut Window, cx: &mut App) {
+    let warnings: Vec<SharedString> = warnings.into_iter().map(Into::into).collect();
+    window.open_dialog(cx, move |dialog, _, cx| {
+        dialog
+            .title("Imported with some changes")
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Broquest could not take over everything from Bruno:"),
+            )
+            .child(
+                v_flex()
+                    .id("import-warnings")
+                    .max_h(px(320.))
+                    .overflow_y_scroll()
+                    .gap_2()
+                    .text_sm()
+                    .children(warnings.iter().map(|warning| div().child(warning.clone()))),
+            )
+            .footer(
+                DialogFooter::new().child(
+                    DialogClose::new().child(
+                        Button::new("import-warnings-close")
+                            .primary()
+                            .label("Close"),
+                    ),
+                ),
+            )
+    });
+}
 
 actions!(
     broquest_app,
@@ -533,131 +572,154 @@ impl BroquestApp {
         });
 
         cx.spawn_in(window, async move |this, window| {
-            if let Some(path) = path.await.ok()?.ok()?
-                && let Some(dir_path) = path.first()
-                && let Some(dir_str) = dir_path.to_str()
-            {
-                let dir_str = dir_str.to_owned();
+            let path = path.await.ok()?.ok()??;
+            let dir_path = path.first()?.clone();
+            this.update_in(window, |app, window, cx| {
+                app.open_collection(&dir_path, window, cx);
+            })
+            .log_err()
+            .ok()
+        })
+        .detach();
+    }
 
-                // Detect the collection format: prefer OpenCollection
-                // (opencollection.yml) when present, otherwise the native
-                // collection.toml.
-                let dir_path = std::path::PathBuf::from(&dir_str);
-                let is_opencollection =
-                    crate::collections::find_opencollection_file(&dir_path).is_some();
-                let has_toml = dir_path.join("collection.toml").exists();
-                let is_http = !is_opencollection
-                    && !has_toml
-                    && crate::collections::is_http_collection(&dir_path);
+    /// Open the collection in `dir_path`, whichever format it is in. A Bruno
+    /// collection is converted into a folder of the user's choice first.
+    fn open_collection(&mut self, dir_path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        // Prefer OpenCollection (opencollection.yml) when present, otherwise
+        // the native collection.toml.
+        let format = if crate::collections::find_opencollection_file(dir_path).is_some() {
+            CollectionFormat::OpenCollection
+        } else if dir_path.join("collection.toml").exists() {
+            CollectionFormat::Broquest
+        } else if is_bruno_collection(dir_path) {
+            self.import_bruno_collection(dir_path.to_path_buf(), window, cx);
+            return;
+        } else if crate::collections::is_http_collection(dir_path) {
+            CollectionFormat::Http
+        } else {
+            window.push_notification(
+                "No collection.toml, opencollection.yml, bruno.json or .http files found in this folder",
+                cx,
+            );
+            return;
+        };
 
-                if is_opencollection || has_toml || is_http {
-                    let _ = window
-                        .update(|window, cx| {
-                            // Load the collection with CollectionManager
-                            let manager = CollectionManager::global(cx);
-                            let collection = manager.update(cx, |collection_manager, cx| {
-                                let load_result = if is_opencollection {
-                                    collection_manager.load_opencollection_dir(&dir_path, cx)
-                                } else if is_http {
-                                    collection_manager.load_http_dir(&dir_path, cx)
-                                } else {
-                                    collection_manager.load_collection_toml(&dir_path, cx)
-                                };
-                                match load_result {
-                                    Ok(col) => {
-                                        window.push_notification(
-                                            (
-                                                NotificationType::Success,
-                                                SharedString::from(format!(
-                                                    "Opened {}",
-                                                    col.collection.name.clone()
-                                                )),
-                                            ),
-                                            cx,
-                                        );
-
-                                        Some(col)
-                                    }
-                                    Err(e) => {
-                                        window.push_notification(
-                                            (
-                                                NotificationType::Error,
-                                                SharedString::from(format!(
-                                                    "Failed to load collection: {e}"
-                                                )),
-                                            ),
-                                            cx,
-                                        );
-
-                                        tracing::error!(
-                                            "Failed to load collection from {}: {}",
-                                            dir_str,
-                                            e
-                                        );
-
-                                        None
-                                    }
-                                }
-                            });
-
-                            // Show the opened collection in the sidebar.
-                            if collection.is_some() {
-                                this.update(cx, |app, cx| {
-                                    app.sidebar_tab = SidebarTab::Collections;
-                                    app.sidebar_collapsed = false;
-                                    app.collections_panel.update(cx, |panel, cx| {
-                                        panel.reveal_collection(&dir_str, cx);
-                                    });
-                                    cx.notify();
-                                })
-                                .log_err()
-                                .ok();
-                            }
-
-                            // Save the collection to the database and get its ID
-                            if let Some(collection) = collection {
-                                let app_database = AppDatabase::global(cx).clone();
-                                let format = if is_opencollection {
-                                    crate::collections::CollectionFormat::OpenCollection
-                                } else if is_http {
-                                    crate::collections::CollectionFormat::Http
-                                } else {
-                                    crate::collections::CollectionFormat::Broquest
-                                };
-
-                                cx.spawn(async move |_| {
-                                    app_database
-                                        .save_collection(&CollectionData {
-                                            id: None,
-                                            name: collection.collection.name.clone(),
-                                            path: dir_str.to_string(),
-                                            position: 1,
-                                            format: format.as_db_str().to_string(),
-                                            default_environment: None,
-                                            require_environment: false,
-                                            created_at: chrono::Utc::now(),
-                                            updated_at: chrono::Utc::now(),
-                                        })
-                                        .await
-                                })
-                                .detach();
-                            }
-                        })
-                        .log_err()
-                        .ok();
-                } else {
-                    let _ = window
-                        .update(|window, cx| {
-                            window.push_notification(
-                                "No collection.toml, opencollection.yml or .http files found in this folder",
-                                cx,
-                            );
-                        })
-                        .log_err()
-                        .ok();
-                }
+        let load_result = CollectionManager::global(cx).update(cx, |manager, cx| match format {
+            CollectionFormat::OpenCollection => manager.load_opencollection_dir(dir_path, cx),
+            CollectionFormat::Http => manager.load_http_dir(dir_path, cx),
+            CollectionFormat::Broquest => manager.load_collection_toml(dir_path, cx),
+        });
+        let collection = match load_result {
+            Ok(collection) => collection.collection,
+            Err(e) => {
+                tracing::error!(
+                    "Failed to load collection from {}: {}",
+                    dir_path.display(),
+                    e
+                );
+                window.push_notification(
+                    (
+                        NotificationType::Error,
+                        SharedString::from(format!("Failed to load collection: {e}")),
+                    ),
+                    cx,
+                );
+                return;
             }
-            Some(())
+        };
+        window.push_notification(
+            (
+                NotificationType::Success,
+                SharedString::from(format!("Opened {}", collection.name)),
+            ),
+            cx,
+        );
+
+        // Show the opened collection in the sidebar.
+        let path = dir_path.to_string_lossy().to_string();
+        self.sidebar_tab = SidebarTab::Collections;
+        self.sidebar_collapsed = false;
+        self.collections_panel.update(cx, |panel, cx| {
+            panel.reveal_collection(&path, cx);
+        });
+        cx.notify();
+
+        // Remember the collection for the next start.
+        let app_database = AppDatabase::global(cx).clone();
+        cx.spawn(async move |_, _| {
+            app_database
+                .save_collection(&CollectionData {
+                    id: None,
+                    name: collection.name,
+                    path,
+                    position: 1,
+                    format: format.as_db_str().to_string(),
+                    default_environment: None,
+                    require_environment: false,
+                    created_at: chrono::Utc::now(),
+                    updated_at: chrono::Utc::now(),
+                })
+                .await
+                .log_err()
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Ask where to save the Bruno collection in `source` in Broquest's own
+    /// format, convert it and open the result. The Bruno files are not changed.
+    fn import_bruno_collection(
+        &mut self,
+        source: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.push_notification(
+            "This is a Bruno collection. Select a folder to save the converted copy in.",
+            cx,
+        );
+        let path = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Save the converted collection here".into()),
+        });
+
+        cx.spawn_in(window, async move |this, window| {
+            let path = path.await.ok()?.ok()??;
+            let parent = path.first()?.clone();
+            let result = window
+                .background_executor()
+                .spawn(async move { import_bruno_collection(&source, &parent) })
+                .await;
+            this.update_in(window, |app, window, cx| match result {
+                Ok(import) => {
+                    tracing::info!(
+                        "Imported {} requests from Bruno to {}",
+                        import.requests,
+                        import.dir.display()
+                    );
+                    app.open_collection(&import.dir, window, cx);
+                    if !import.warnings.is_empty() {
+                        show_import_warnings(import.warnings, window, cx);
+                    }
+                }
+                Err(e) => {
+                    tracing::error!("Failed to import the Bruno collection: {:#}", e);
+                    window.push_notification(
+                        (
+                            NotificationType::Error,
+                            SharedString::from(format!(
+                                "Failed to import the Bruno collection: {e:#}"
+                            )),
+                        ),
+                        cx,
+                    );
+                }
+            })
+            .log_err()
+            .ok()
         })
         .detach();
     }

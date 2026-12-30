@@ -1,0 +1,13 @@
+[package]
+name = "bru"
+version = "0.1.0"
+edition.workspace = true
+description = "Parser for Bruno's .bru files"
+
+[dependencies]
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

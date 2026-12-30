@@ -99,6 +99,21 @@ to `http-client.env.json`, with values that came from
 `http-client.private.env.json` kept there. Environments that come from
 `.vscode/settings.json` can't be saved yet.
 
+## Bruno collections
+
+Opening a folder with a `bruno.json` converts it. Broquest asks for a folder
+to save the converted collection in, and leaves the Bruno files as they are.
+Collections in Bruno's OpenCollection format open directly instead.
+
+- Nested folders become one group each, so `orders/v1` is `orders - v1`.
+- Headers, scripts and tests of the collection and its folders are copied into
+  the requests they apply to, and so are the variables and auth of folders.
+- Bearer auth becomes an API key in the `Authorization` header.
+- Scripts are moved from `bru` to `bro`.
+
+What could not be taken over is listed afterwards, such as WebSocket and gRPC
+requests, assertions, and scripts that use something Broquest does not have.
+
 ## OAuth2
 
 The Auth tab supports the client credentials and authorization code grants.

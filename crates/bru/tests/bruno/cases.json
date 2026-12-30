@@ -1,0 +1,2193 @@
+[
+ {
+  "name": "assert > assert parser > should parse assert statement",
+  "kind": "request",
+  "input": "\nassert {\n  res(\"data.airports\").filter(a => a.code ===\"BLR\").name: \"Bangalore International Airport\"\n}\n",
+  "output": {
+   "assertions": [
+    {
+     "name": "res(\"data.airports\").filter(a => a.code ===\"BLR\").name",
+     "value": "\"Bangalore International Airport\"",
+     "enabled": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "bruToJson > bruToJson parser > body:ws > infers message and settings | smoke",
+  "kind": "request",
+  "input": "\nbody:ws {\n    type: json\n    name: message 1\n    content: '''\n      {\"foo\":\"bar\"}\n    ''' \n}\n\nsettings {\n      timeout: 30\n}\n",
+  "output": {
+   "body": {
+    "mode": "ws",
+    "ws": [
+     {
+      "name": "message 1",
+      "type": "json",
+      "content": "{\"foo\":\"bar\"}"
+     }
+    ]
+   },
+   "settings": {
+    "encodeUrl": false,
+    "timeout": 30
+   }
+  }
+ },
+ {
+  "name": "bruToJson > bruToJson parser > multi-line values > parses multi-line values in URL, headers, params, and vars",
+  "kind": "request",
+  "input": "\nmeta {\n  name: new-line\n  type: http\n  seq: 1\n}\n\nget {\n  url: '''\n    https://httpbin.io/anything?foo=hello\n    world\n'''\n  body: none\n  auth: oauth2\n}\n\nparams:query {\n  foo: '''\n    hello\n    world\n  '''\n}\n\nheaders {\n  \"test header\": '''\n    t1\n    t2\n  '''\n}\n\nvars:pre-request {\n  test-var: '''\n    t1\n    t2\n  '''\n}\n",
+  "output": {
+   "meta": {
+    "name": "new-line",
+    "type": "http",
+    "seq": "1"
+   },
+   "http": {
+    "method": "get",
+    "url": "https://httpbin.io/anything?foo=hello\nworld",
+    "body": "none",
+    "auth": "oauth2"
+   },
+   "params": [
+    {
+     "name": "foo",
+     "value": "hello\nworld",
+     "enabled": true,
+     "type": "query"
+    }
+   ],
+   "headers": [
+    {
+     "name": "test header",
+     "value": "t1\nt2",
+     "enabled": true
+    }
+   ],
+   "vars": {
+    "req": [
+     {
+      "name": "test-var",
+      "value": "t1\nt2",
+      "enabled": true,
+      "local": false
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "collection > collectionBruToJson > should parse the collection bru file",
+  "kind": "collection",
+  "input": "meta {\n  type: collection\n}\n\nheaders {\n  content-type: application/json\n  Authorization: Bearer 123\n  ~transaction-id: {{transactionId}}\n}\n\nauth {\n  mode: none\n}\n\nauth:basic {\n  username: john\n  password: secret\n}\n\nauth:wsse {\n  username: john\n  password: secret\n}\n\nauth:bearer {\n  token: 123\n}\n\nauth:digest {\n  username: john\n  password: secret\n}\n\nvars:pre-request {\n  departingDate: 2020-01-01\n  ~returningDate: 2020-01-02\n}\n\nvars:post-response {\n  ~transactionId: $res.body.transactionId\n}\n\nscript:pre-request {\n  console.log(\"In Collection pre Request Script\");\n}\n\nscript:post-response {\n  console.log(\"In Collection post Request Script\");\n}\n\ndocs {\n  This request needs auth token to be set in the headers.\n}\n",
+  "output": {
+   "meta": {
+    "type": "collection"
+   },
+   "headers": [
+    {
+     "name": "content-type",
+     "value": "application/json",
+     "enabled": true
+    },
+    {
+     "name": "Authorization",
+     "value": "Bearer 123",
+     "enabled": true
+    },
+    {
+     "name": "transaction-id",
+     "value": "{{transactionId}}",
+     "enabled": false
+    }
+   ],
+   "auth": {
+    "mode": "none",
+    "basic": {
+     "username": "john",
+     "password": "secret"
+    },
+    "wsse": {
+     "username": "john",
+     "password": "secret"
+    },
+    "bearer": {
+     "token": "123"
+    },
+    "digest": {
+     "username": "john",
+     "password": "secret"
+    }
+   },
+   "vars": {
+    "req": [
+     {
+      "name": "departingDate",
+      "value": "2020-01-01",
+      "enabled": true,
+      "local": false
+     },
+     {
+      "name": "returningDate",
+      "value": "2020-01-02",
+      "enabled": false,
+      "local": false
+     }
+    ],
+    "res": [
+     {
+      "name": "transactionId",
+      "value": "$res.body.transactionId",
+      "enabled": false,
+      "local": false
+     }
+    ]
+   },
+   "script": {
+    "req": "console.log(\"In Collection pre Request Script\");",
+    "res": "console.log(\"In Collection post Request Script\");"
+   },
+   "docs": "This request needs auth token to be set in the headers."
+  }
+ },
+ {
+  "name": "custom-method > Custom Method Conversion Tests > parse (BRU to JSON) > should parse FETCH custom method from BRU to JSON",
+  "kind": "request",
+  "input": "meta {\n  name: Custom Method FETCH\n  type: http\n  seq: 1\n}\n\nhttp {\n  method: FETCH\n  url: https://api.example.com/custom\n}\n",
+  "output": {
+   "meta": {
+    "name": "Custom Method FETCH",
+    "type": "http",
+    "seq": "1"
+   },
+   "http": {
+    "method": "FETCH",
+    "url": "https://api.example.com/custom"
+   }
+  }
+ },
+ {
+  "name": "custom-method > Custom Method Conversion Tests > parse (BRU to JSON) > should parse X-CUSTOM method from BRU to JSON",
+  "kind": "request",
+  "input": "meta {\n  name: Custom Method X-CUSTOM\n  type: http\n  seq: 2\n}\n\nhttp {\n  method: X-CUSTOM\n  url: https://api.example.com/x-custom\n}\n",
+  "output": {
+   "meta": {
+    "name": "Custom Method X-CUSTOM",
+    "type": "http",
+    "seq": "2"
+   },
+   "http": {
+    "method": "X-CUSTOM",
+    "url": "https://api.example.com/x-custom"
+   }
+  }
+ },
+ {
+  "name": "custom-method > Custom Method Conversion Tests > parse (BRU to JSON) > should parse custom method with special characters from BRU to JSON",
+  "kind": "request",
+  "input": "meta {\n  name: Custom Method with Special Characters\n  type: http\n  seq: 3\n}\n\nhttp {\n  method: CUSTOM@METHOD\n  url: https://api.example.com/special-method\n}\n",
+  "output": {
+   "meta": {
+    "name": "Custom Method with Special Characters",
+    "type": "http",
+    "seq": "3"
+   },
+   "http": {
+    "method": "CUSTOM@METHOD",
+    "url": "https://api.example.com/special-method"
+   }
+  }
+ },
+ {
+  "name": "defaults > defaults > should parse the default type and seq",
+  "kind": "request",
+  "input": "\nmeta {\n  name: Create user\n}\n\npost {\n  url: /users\n}\n",
+  "output": {
+   "meta": {
+    "name": "Create user",
+    "seq": 1,
+    "type": "http"
+   },
+   "http": {
+    "method": "post",
+    "url": "/users"
+   }
+  }
+ },
+ {
+  "name": "defaults > defaults > should parse the default body mode as json if the body is found",
+  "kind": "request",
+  "input": "\nmeta {\n  name: Create user\n}\n\npost {\n  url: /users\n}\n\nbody {\n  {\n    name: John\n    age: 30\n  }\n}\n",
+  "output": {
+   "meta": {
+    "name": "Create user",
+    "seq": 1,
+    "type": "http"
+   },
+   "http": {
+    "method": "post",
+    "url": "/users",
+    "body": "json"
+   },
+   "body": {
+    "json": "{\n  name: John\n  age: 30\n}"
+   }
+  }
+ },
+ {
+  "name": "dictionary > headers parser > should parse empty header",
+  "kind": "request",
+  "input": "\nheaders {\n}",
+  "output": {
+   "headers": []
+  }
+ },
+ {
+  "name": "dictionary > headers parser > should parse single header",
+  "kind": "request",
+  "input": "\nheaders {\n  hello: world\n}",
+  "output": {
+   "headers": [
+    {
+     "name": "hello",
+     "value": "world",
+     "enabled": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "dictionary > headers parser > should parse single header with spaces",
+  "kind": "request",
+  "input": "\nheaders {\n      hello: world   \n}",
+  "output": {
+   "headers": [
+    {
+     "name": "hello",
+     "value": "world",
+     "enabled": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "dictionary > headers parser > should parse single header with spaces and newlines",
+  "kind": "request",
+  "input": "\nheaders {\n\n      hello: world   \n  \n\n}",
+  "output": {
+   "headers": [
+    {
+     "name": "hello",
+     "value": "world",
+     "enabled": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "dictionary > headers parser > should parse single header with empty value",
+  "kind": "request",
+  "input": "\nheaders {\n  hello:\n}",
+  "output": {
+   "headers": [
+    {
+     "name": "hello",
+     "value": "",
+     "enabled": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "dictionary > headers parser > should parse single header with empty key",
+  "kind": "request",
+  "input": "\nheaders {\n  : world\n}",
+  "output": {
+   "headers": [
+    {
+     "name": "",
+     "value": "world",
+     "enabled": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "dictionary > headers parser > should parse multi headers",
+  "kind": "request",
+  "input": "\nheaders {\n  content-type: application/json\n    \n  Authorization: JWT secret\n}",
+  "output": {
+   "headers": [
+    {
+     "name": "content-type",
+     "value": "application/json",
+     "enabled": true
+    },
+    {
+     "name": "Authorization",
+     "value": "JWT secret",
+     "enabled": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "dictionary > headers parser > should parse disabled headers",
+  "kind": "request",
+  "input": "\nheaders {\n  ~content-type: application/json\n}",
+  "output": {
+   "headers": [
+    {
+     "name": "content-type",
+     "value": "application/json",
+     "enabled": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "dictionary > headers parser > should parse empty url",
+  "kind": "request",
+  "input": "\nget {\n  url: \n  body: json\n}",
+  "output": {
+   "http": {
+    "method": "get",
+    "url": "",
+    "body": "json"
+   }
+  }
+ },
+ {
+  "name": "dictionary > headers parser > should throw error on invalid header",
+  "kind": "request",
+  "input": "\nheaders {\n  hello: world\n  foo\n}"
+ },
+ {
+  "name": "dictionary > headers parser > should throw error on invalid header",
+  "kind": "request",
+  "input": "\nheaders {\n  hello: world\n  foo: bar}"
+ },
+ {
+  "name": "envToJson > env parser > should parse empty vars",
+  "kind": "environment",
+  "input": "\nvars {\n}",
+  "output": {
+   "variables": []
+  }
+ },
+ {
+  "name": "envToJson > env parser > should parse single var line",
+  "kind": "environment",
+  "input": "\nvars {\n  url: http://localhost:3000\n}",
+  "output": {
+   "variables": [
+    {
+     "name": "url",
+     "value": "http://localhost:3000",
+     "enabled": true,
+     "secret": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "envToJson > env parser > should parse multiple var lines",
+  "kind": "environment",
+  "input": "\nvars {\n  url: http://localhost:3000\n  port: 3000\n  ~token: secret\n}",
+  "output": {
+   "variables": [
+    {
+     "name": "url",
+     "value": "http://localhost:3000",
+     "enabled": true,
+     "secret": false
+    },
+    {
+     "name": "port",
+     "value": "3000",
+     "enabled": true,
+     "secret": false
+    },
+    {
+     "name": "token",
+     "value": "secret",
+     "enabled": false,
+     "secret": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "envToJson > env parser > should gracefully handle empty lines and spaces",
+  "kind": "environment",
+  "input": "\n\nvars {\n      url:     http://localhost:3000   \n  port: 3000\n}\n\n",
+  "output": {
+   "variables": [
+    {
+     "name": "url",
+     "value": "http://localhost:3000",
+     "enabled": true,
+     "secret": false
+    },
+    {
+     "name": "port",
+     "value": "3000",
+     "enabled": true,
+     "secret": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "envToJson > env parser > should parse vars with empty values",
+  "kind": "environment",
+  "input": "\nvars {\n  url: \n  phone: \n  api-key:\n}\n",
+  "output": {
+   "variables": [
+    {
+     "name": "url",
+     "value": "",
+     "enabled": true,
+     "secret": false
+    },
+    {
+     "name": "phone",
+     "value": "",
+     "enabled": true,
+     "secret": false
+    },
+    {
+     "name": "api-key",
+     "value": "",
+     "enabled": true,
+     "secret": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "envToJson > env parser > should parse empty secret vars",
+  "kind": "environment",
+  "input": "\nvars {\n  url: http://localhost:3000\n}\n\nvars:secret [\n\n]\n",
+  "output": {
+   "variables": [
+    {
+     "name": "url",
+     "value": "http://localhost:3000",
+     "enabled": true,
+     "secret": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "envToJson > env parser > should parse secret vars",
+  "kind": "environment",
+  "input": "\nvars {\n  url: http://localhost:3000\n}\n\nvars:secret [\n  token\n]\n",
+  "output": {
+   "variables": [
+    {
+     "name": "url",
+     "value": "http://localhost:3000",
+     "enabled": true,
+     "secret": false
+    },
+    {
+     "name": "token",
+     "value": "",
+     "enabled": true,
+     "secret": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "envToJson > env parser > should parse multiline secret vars",
+  "kind": "environment",
+  "input": "\nvars {\n  url: http://localhost:3000\n}\n\nvars:secret [\n  access_token,\n  access_secret,\n\n  ~access_password\n]\n",
+  "output": {
+   "variables": [
+    {
+     "name": "url",
+     "value": "http://localhost:3000",
+     "enabled": true,
+     "secret": false
+    },
+    {
+     "name": "access_token",
+     "value": "",
+     "enabled": true,
+     "secret": true
+    },
+    {
+     "name": "access_secret",
+     "value": "",
+     "enabled": true,
+     "secret": true
+    },
+    {
+     "name": "access_password",
+     "value": "",
+     "enabled": false,
+     "secret": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "envToJson > env parser > should parse inline secret vars",
+  "kind": "environment",
+  "input": "\nvars {\n  url: http://localhost:3000\n}\n\nvars:secret [access_key]\n",
+  "output": {
+   "variables": [
+    {
+     "name": "url",
+     "value": "http://localhost:3000",
+     "enabled": true,
+     "secret": false
+    },
+    {
+     "name": "access_key",
+     "value": "",
+     "enabled": true,
+     "secret": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "envToJson > env parser > should parse inline multiple secret vars",
+  "kind": "environment",
+  "input": "\nvars {\n  url: http://localhost:3000\n}\n\nvars:secret [access_key,access_secret,    access_password  ]\n",
+  "output": {
+   "variables": [
+    {
+     "name": "url",
+     "value": "http://localhost:3000",
+     "enabled": true,
+     "secret": false
+    },
+    {
+     "name": "access_key",
+     "value": "",
+     "enabled": true,
+     "secret": true
+    },
+    {
+     "name": "access_secret",
+     "value": "",
+     "enabled": true,
+     "secret": true
+    },
+    {
+     "name": "access_password",
+     "value": "",
+     "enabled": true,
+     "secret": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "envToJson > env parser > should parse multiline variable values",
+  "kind": "environment",
+  "input": "\nvars {\n  json_data: '''\n    {\n      \"name\": \"test\",\n      \"value\": 123\n    }\n  '''\n}",
+  "output": {
+   "variables": [
+    {
+     "name": "json_data",
+     "value": "{\n  \"name\": \"test\",\n  \"value\": 123\n}",
+     "enabled": true,
+     "secret": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "envToJson > env parser > should parse multiline variable that has indentation",
+  "kind": "environment",
+  "input": "\nvars {\n  script: '''\n    function test() {\n      console.log(\"hello\");\n      return true;\n    }\n  '''\n}",
+  "output": {
+   "variables": [
+    {
+     "name": "script",
+     "value": "function test() {\n  console.log(\"hello\");\n  return true;\n}",
+     "enabled": true,
+     "secret": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "envToJson > env parser > should parse disabled multiline variable",
+  "kind": "environment",
+  "input": "\nvars {\n  ~disabled_multiline: '''\n    line 1\n    line 2\n    line 3\n  '''\n}",
+  "output": {
+   "variables": [
+    {
+     "name": "disabled_multiline",
+     "value": "line 1\nline 2\nline 3",
+     "enabled": false,
+     "secret": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "envToJson > env parser > should parse multiple multiline variables",
+  "kind": "environment",
+  "input": "\nvars {\n  config: '''\n    debug=true\n    port=3000\n  '''\n  template: '''\n    <html>\n      <body>Hello World</body>\n    </html>\n  '''\n}",
+  "output": {
+   "variables": [
+    {
+     "name": "config",
+     "value": "debug=true\nport=3000",
+     "enabled": true,
+     "secret": false
+    },
+    {
+     "name": "template",
+     "value": "<html>\n  <body>Hello World</body>\n</html>",
+     "enabled": true,
+     "secret": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "examples > Examples functionality > jsonToBru conversion > should handle round-trip conversion correctly",
+  "kind": "request",
+  "input": "meta {\n  name: User API Documentation\n  type: http\n}\n\nget {\n  url: https://api.example.com/users\n}\n\nexample {\n  name: Get User by ID\n  description: Example of getting a user by ID\n  \n  request: {\n    url: https://api.example.com/users/123\n    method: get\n    mode: none\n  }\n\n  response: {\n    status: {\n      code: 200\n    }\n\n    body: {\n      type: json\n      content: '''\n        {\n          \"id\": 123,\n          \"name\": \"John Doe\",\n          \"email\": \"john@example.com\"\n        }\n      '''\n    }\n  }\n}\n\nexample {\n  name: Create New User\n  description: Example of creating a new user\n  \n  request: {\n    url: https://api.example.com/users\n    method: post\n    mode: json\n    body:json: {\n      {\n        \"name\": \"New User\",\n        \"email\": \"newuser@example.com\"\n      }\n    }\n  }\n\n  response: {\n    status: {\n      code: 201\n    }\n    \n    body: {\n      type: json\n      content: '''\n        {\n          \"id\": 456,\n          \"name\": \"New User\",\n          \"email\": \"newuser@example.com\",\n          \"created_at\": \"2023-01-15T10:30:00Z\"\n        }\n      '''\n    }\n  }\n}",
+  "output": {
+   "meta": {
+    "name": "User API Documentation",
+    "type": "http",
+    "seq": 1
+   },
+   "http": {
+    "method": "get",
+    "url": "https://api.example.com/users"
+   },
+   "examples": 2
+  }
+ },
+ {
+  "name": "examples > Examples functionality > Fixture-based tests > should parse examples-complex.bru correctly",
+  "kind": "request",
+  "input": "meta {\n  name: Multi-format API\n  type: http\n}\n\nget {\n  url: https://api.example.com/data\n}\n\nheaders {\n  content-type: application/json\n}\n\nbody:json {\n  {\n    \"message\": \"API supports multiple formats\"\n  }\n}\n\nexample {\n  name: JSON API Example\n  description: An example using JSON format\n\n  request: {\n    url: https://api.example.com/json\n    method: post\n    mode: json\n    body:json: {\n      {\n        \"format\": \"json\",\n        \"data\": {\n          \"name\": \"JSON Example\",\n          \"value\": 123\n        }\n      }\n    }\n  }\n\n  response: {\n    status: {\n      code: 201\n    }\n\n    body: {\n      type: json\n      content: '''\n        {\n          \"id\": 1,\n          \"format\": \"json\",\n          \"created\": true\n        }\n      '''\n    }\n  }\n}\n\nexample {\n  name: XML API Example\n  description: An example using XML format\n\n  request: {\n    url: https://api.example.com/xml\n    method: post\n    mode: xml\n    body:xml: {\n      <?xml version=\"1.0\" encoding=\"UTF-8\"?>\n      <data>\n        <format>xml</format>\n        <name>XML Example</name>\n        <value>456</value>\n      </data>\n    }\n  }\n  response: {\n    status: {\n      code: 201\n    }\n\n    body: {\n      type: xml\n      content: '''\n        <?xml version=\"1.0\" encoding=\"UTF-8\"?>\n        <response>\n          <id>2</id>\n          <format>xml</format>\n          <created>true</created>\n        </response>\n      '''\n    }\n  }\n}\n\nexample {\n  name: Text API Example\n  description: An example using text format\n\n  request: {\n    url: https://api.example.com/text\n    method: post\n    mode: text\n    body:text: {\n      Plain text data\n      Format: text\n      Name: Text Example\n      Value: 789\n    }\n  }\n\n  response: {\n    status: {\n      code: 201\n    }\n    \n    body: {\n      type: text\n      content: '''\n        Success: true\n        Format: text\n        ID: 3\n      '''\n    }\n  }\n}\n",
+  "output": {
+   "meta": {
+    "name": "Multi-format API",
+    "type": "http",
+    "seq": 1
+   },
+   "http": {
+    "method": "get",
+    "url": "https://api.example.com/data"
+   },
+   "headers": [
+    {
+     "name": "content-type",
+     "value": "application/json",
+     "enabled": true
+    }
+   ],
+   "body": {
+    "json": "{\n  \"message\": \"API supports multiple formats\"\n}"
+   },
+   "examples": 3
+  }
+ },
+ {
+  "name": "examples > Examples functionality > Basic examples parsing > should parse a single example block",
+  "kind": "request",
+  "input": "meta {\n  name: Test API\n  type: http\n}\n\nget {\n  url: https://api.example.com/test\n}\n\nexample {\n  name: Example Request\n  description: A simple example request\n  \n  request: {\n    url: https://api.example.com/example\n    method: get\n    mode: none\n  }\n}\n",
+  "output": {
+   "meta": {
+    "name": "Test API",
+    "type": "http",
+    "seq": 1
+   },
+   "http": {
+    "method": "get",
+    "url": "https://api.example.com/test"
+   },
+   "examples": 1
+  }
+ },
+ {
+  "name": "examples > Examples functionality > Basic examples parsing > should parse multiple example blocks",
+  "kind": "request",
+  "input": "meta {\n  name: Test API\n  type: http\n}\n\nget {\n  url: https://api.example.com/test\n}\n\nexample {\n  name: Example 1\n  description: First example\n\n  request: {\n    url: https://api.example.com/example1\n    method: get\n    mode: none\n  }\n}\n\nexample {\n  name: Example 2\n  description: Second example with JSON body\n\n  request: {\n    url: https://api.example.com/example2\n    method: get\n    mode: json\n    body:json: {\n      {\n        \"data\": \"test\"\n      }\n    }\n  }\n}\n",
+  "output": {
+   "meta": {
+    "name": "Test API",
+    "type": "http",
+    "seq": 1
+   },
+   "http": {
+    "method": "get",
+    "url": "https://api.example.com/test"
+   },
+   "examples": 2
+  }
+ },
+ {
+  "name": "examples > Examples functionality > Basic examples parsing > should handle examples with response blocks",
+  "kind": "request",
+  "input": "meta {\n  name: Test API\n  type: http\n}\n\nget {\n  url: https://api.example.com/test\n}\n\nexample {\n  name: Example with Response\n  description: An example with response data\n  \n  request: {\n    url: https://api.example.com/users/123\n    method: get\n    mode: none\n  }\n\n  response: {\n    headers: {\n      content-type: application/json\n    }\n\n    status: {\n      code: 200\n      text: OK\n    }\n    \n    body: {\n      type: json\n      content: '''\n        {\n          \"id\": 123,\n          \"name\": \"John Doe\"\n        }\n      '''\n    }\n  }\n}\n",
+  "output": {
+   "meta": {
+    "name": "Test API",
+    "type": "http",
+    "seq": 1
+   },
+   "http": {
+    "method": "get",
+    "url": "https://api.example.com/test"
+   },
+   "examples": 1
+  }
+ },
+ {
+  "name": "examples > Examples functionality > Examples with different body types > should handle examples with JSON body",
+  "kind": "request",
+  "input": "meta {\n  name: Test API\n  type: http\n}\n\nexample {\n  name: JSON Example\n  description: An example with JSON body\n  \n  request: {\n    url: https://api.example.com/data\n    method: post\n    mode: json\n    body:json: {\n      {\n        \"name\": \"Test\",\n        \"value\": 123\n      }\n    }\n  }\n}\n",
+  "output": {
+   "meta": {
+    "name": "Test API",
+    "type": "http",
+    "seq": 1
+   },
+   "examples": 1
+  }
+ },
+ {
+  "name": "examples > Examples functionality > Examples with different body types > should handle examples with XML body",
+  "kind": "request",
+  "input": "meta {\n  name: Test API\n  type: http\n}\n\nexample {\n  name: XML Example\n  description: An example with XML body\n\n  request: {\n    url: https://api.example.com/data\n    method: post\n    mode: xml\n    body:xml: {\n      <?xml version=\"1.0\" encoding=\"UTF-8\"?>\n      <data>\n        <name>Test</name>\n        <value>123</value>\n      </data>\n    }\n  }\n}\n",
+  "output": {
+   "meta": {
+    "name": "Test API",
+    "type": "http",
+    "seq": 1
+   },
+   "examples": 1
+  }
+ },
+ {
+  "name": "examples > Examples functionality > Examples with different body types > should handle examples with text body",
+  "kind": "request",
+  "input": "meta {\n  name: Test API\n  type: http\n}\n\nexample {\n  name: Text Example\n  description: An example with text body\n  \n  request: {\n    url: https://api.example.com/data\n    method: post\n    mode: text\n    body:text: {\n      Plain text data\n      with multiple lines\n    }\n  }\n}\n",
+  "output": {
+   "meta": {
+    "name": "Test API",
+    "type": "http",
+    "seq": 1
+   },
+   "examples": 1
+  }
+ },
+ {
+  "name": "examples > Examples functionality > Edge cases > should handle empty example blocks",
+  "kind": "request",
+  "input": "meta {\n  name: Test API\n  type: http\n}\n\nexample {\n  \n}\n",
+  "output": {
+   "meta": {
+    "name": "Test API",
+    "type": "http",
+    "seq": 1
+   },
+   "examples": 1
+  }
+ },
+ {
+  "name": "examples > Examples functionality > Edge cases > should work without any examples",
+  "kind": "request",
+  "input": "meta {\n  name: Test API\n  type: http\n}\n\nget {\n  url: https://api.example.com/test\n}\n",
+  "output": {
+   "meta": {
+    "name": "Test API",
+    "type": "http",
+    "seq": 1
+   },
+   "http": {
+    "method": "get",
+    "url": "https://api.example.com/test"
+   }
+  }
+ },
+ {
+  "name": "examples > Examples functionality > jsonToBru conversion > should handle round-trip conversion correctly",
+  "kind": "request",
+  "input": "meta {\n  name: User API Documentation\n  type: http\n  seq: 1\n}\n\nget {\n  url: https://api.example.com/users\n}\n\nexample {\n  name: Get User by ID\n  description: Example of getting a user by ID\n  \n  request: {\n    url: https://api.example.com/users/123\n    method: get\n    mode: none\n  }\n  \n  response: {\n    status: {\n      code: 200\n      text: OK\n    }\n  \n    body: {\n      type: json\n      content: '''\n        {\n          \"id\": 123,\n          \"name\": \"John Doe\",\n          \"email\": \"john@example.com\"\n        }\n      '''\n    }\n  }\n}\n\nexample {\n  name: Create New User\n  description: Example of creating a new user\n  \n  request: {\n    url: https://api.example.com/users\n    method: post\n    mode: json\n    body:json: {\n      {\n        \"name\": \"New User\",\n        \"email\": \"newuser@example.com\"\n      }\n    }\n  }\n  \n  response: {\n    status: {\n      code: 201\n      text: OK\n    }\n  \n    body: {\n      type: json\n      content: '''\n        {\n          \"id\": 456,\n          \"name\": \"New User\",\n          \"email\": \"newuser@example.com\",\n          \"created_at\": \"2023-01-15T10:30:00Z\"\n        }\n      '''\n    }\n  }\n}\n",
+  "output": {
+   "meta": {
+    "name": "User API Documentation",
+    "type": "http",
+    "seq": "1"
+   },
+   "http": {
+    "method": "get",
+    "url": "https://api.example.com/users"
+   },
+   "examples": 2
+  }
+ },
+ {
+  "name": "examples > Examples functionality > Complex examples with auth > should parse complex-with-auth.bru correctly",
+  "kind": "request",
+  "input": "meta {\n  name: Complex API with Auth\n  type: http\n  seq: 1\n}\n\npost {\n  url: https://api.example.com/users\n  body: json\n  auth: bearer\n}\n\nparams:query {\n  include: details\n  format: json\n}\n\nparams:path {\n  id: 123\n  status: active\n}\n\nheaders {\n  content-type: application/json\n  x-api-key: my-secret-key\n  x-request-id: {{$uuid}}\n}\n\nauth:basic {\n  username: admin\n  password: secret123\n}\n\nauth:bearer {\n  token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHluKJe2vncyz4h4SH6FSS7YOKIx\n}\n\nauth:apikey {\n  key: x-api-key\n  value: api-secret-key-12345\n  placement: header\n}\n\nbody:json {\n  {\n    \"username\": \"johndoe\",\n    \"email\": \"john@example.com\",\n    \"profile\": {\n      \"firstName\": \"John\",\n      \"lastName\": \"Doe\",\n      \"age\": 30\n    },\n    \"preferences\": {\n      \"theme\": \"dark\",\n      \"notifications\": true\n    },\n    \"tags\": [\"admin\", \"user\", \"verified\"]\n  }\n}\n\nvars:pre-request {\n  user_id: 12345\n  environment: production\n}\n\nvars:post-response {\n  response_id: {{res.id}}\n  processed_at: {{$timestamp}}\n}\n\nscript:pre-request {\n  const timestamp = Date.now();\n  bru.setVar(\"request_timestamp\", timestamp);\n  bru.setVar(\"signature\", crypto.createHash('md5').update(timestamp.toString()).digest('hex'));\n}\n\ntests {\n  test(\"Response should be 201\", function() {\n    expect(res.getStatus()).to.eql(201);\n  });\n  \n  test(\"Response should have user data\", function() {\n    const body = res.getBody();\n    expect(body.username).to.be.ok;\n    expect(body.email).to.be.ok;\n  });\n}\n\ndocs {\n  This endpoint creates a new user account.\n  Requires authentication via Bearer token or API key.\n  Supports nested JSON structures with arrays.\n}\n\nexample {\n  name: Basic User Creation\n  description: Creates a new user with minimal required fields\n  \n  request: {\n    url: https://api.example.com/users\n    method: post\n    mode: json\n    headers: {\n      authorization: \"Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\",\n      content-type: \"application/json\"\n    }\n  \n    body:json: {\n      {\n        \"username\": \"newuser\",\n        \"email\": \"newuser@example.com\",\n        \"password\": \"SecurePass123!\"\n      }\n    }\n  }\n  \n  response: {\n    status: {\n      code: 201\n      text: OK\n    }\n  \n    body: {\n      type: json\n      content: '''\n        {\n          \"id\": 100,\n          \"username\": \"newuser\",\n          \"email\": \"newuser@example.com\",\n          \"created_at\": \"2024-01-15T10:30:00Z\",\n          \"status\": \"active\"\n        }\n      '''\n    }\n  }\n}\n\nexample {\n  name: Advanced User with Profile\n  description: Creates a user with complete profile information and nested data\n  \n  request: {\n    url: https://api.example.com/users\n    method: post\n    mode: json\n    headers: {\n      authorization: \"Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\",\n      content-type: \"application/json\",\n      x-api-key: \"advanced-api-key-45678\"\n    }\n  \n    body:json: {\n      {\n        \"username\": \"developer\",\n        \"email\": \"dev@example.com\",\n        \"password\": \"DevPass2024!\",\n        \"profile\": {\n          \"firstName\": \"Jane\",\n          \"lastName\": \"Developer\",\n          \"bio\": \"Software engineer passionate about APIs\",\n          \"location\": {\n            \"city\": \"San Francisco\",\n            \"country\": \"USA\",\n            \"timezone\": \"America/Los_Angeles\"\n          },\n          \"social\": {\n            \"github\": \"jandeveloper\",\n            \"twitter\": \"@jane_dev\"\n          }\n        },\n        \"skills\": [\"JavaScript\", \"Node.js\", \"React\", \"API Design\"],\n        \"experience\": 5,\n        \"preferences\": {\n          \"theme\": \"dark\",\n          \"language\": \"en\",\n          \"notifications\": {\n            \"email\": true,\n            \"push\": true,\n            \"sms\": false\n          }\n        }\n      }\n    }\n  }\n  \n  response: {\n    status: {\n      code: 201\n      text: OK\n    }\n  \n    body: {\n      type: json\n      content: '''\n        {\n          \"id\": 101,\n          \"username\": \"developer\",\n          \"email\": \"dev@example.com\",\n          \"profile\": {\n            \"firstName\": \"Jane\",\n            \"lastName\": \"Developer\",\n            \"bio\": \"Software engineer passionate about APIs\",\n            \"location\": {\n              \"city\": \"San Francisco\",\n              \"country\": \"USA\",\n              \"timezone\": \"America/Los_Angeles\"\n            }\n          },\n          \"skills\": [\"JavaScript\", \"Node.js\", \"React\", \"API Design\"],\n          \"experience\": 5,\n          \"created_at\": \"2024-01-15T12:45:30Z\",\n          \"status\": \"active\",\n          \"verified\": false\n        }\n      '''\n    }\n  }\n}\n\nexample {\n  name: XML Data Example\n  description: Example with XML format and complex structure\n  \n  request: {\n    url: https://api.example.com/users/xml\n    method: post\n    mode: xml\n    headers: {\n      content-type: \"application/xml\",\n      authorization: \"Basic YWRtaW46cGFzc3dvcmQ=\"\n    }\n  \n    body:xml: {\n      <?xml version=\"1.0\" encoding=\"UTF-8\"?>\n      <user>\n        <username>xmluser</username>\n        <email>xml@example.com</email>\n        <profile>\n          <firstName>XML</firstName>\n          <lastName>User</lastName>\n        </profile>\n      </user>\n    }\n  }\n  \n  response: {\n    status: {\n      code: 201\n      text: OK\n    }\n  \n    body: {\n      type: xml\n      content: '''\n        <?xml version=\"1.0\" encoding=\"UTF-8\"?>\n        <response>\n          <id>102</id>\n          <status>created</status>\n          <user>\n            <username>xmluser</username>\n            <email>xml@example.com</email>\n          </user>\n        </response>\n      '''\n    }\n  }\n}\n",
+  "output": {
+   "meta": {
+    "name": "Complex API with Auth",
+    "type": "http",
+    "seq": "1"
+   },
+   "http": {
+    "method": "post",
+    "url": "https://api.example.com/users",
+    "body": "json",
+    "auth": "bearer"
+   },
+   "params": [
+    {
+     "name": "include",
+     "value": "details",
+     "enabled": true,
+     "type": "query"
+    },
+    {
+     "name": "format",
+     "value": "json",
+     "enabled": true,
+     "type": "query"
+    },
+    {
+     "name": "id",
+     "value": "123",
+     "enabled": true,
+     "type": "path"
+    },
+    {
+     "name": "status",
+     "value": "active",
+     "enabled": true,
+     "type": "path"
+    }
+   ],
+   "headers": [
+    {
+     "name": "content-type",
+     "value": "application/json",
+     "enabled": true
+    },
+    {
+     "name": "x-api-key",
+     "value": "my-secret-key",
+     "enabled": true
+    },
+    {
+     "name": "x-request-id",
+     "value": "{{$uuid}}",
+     "enabled": true
+    }
+   ],
+   "auth": {
+    "basic": {
+     "username": "admin",
+     "password": "secret123"
+    },
+    "bearer": {
+     "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHluKJe2vncyz4h4SH6FSS7YOKIx"
+    },
+    "apikey": {
+     "key": "x-api-key",
+     "value": "api-secret-key-12345",
+     "placement": "header"
+    }
+   },
+   "body": {
+    "json": "{\n  \"username\": \"johndoe\",\n  \"email\": \"john@example.com\",\n  \"profile\": {\n    \"firstName\": \"John\",\n    \"lastName\": \"Doe\",\n    \"age\": 30\n  },\n  \"preferences\": {\n    \"theme\": \"dark\",\n    \"notifications\": true\n  },\n  \"tags\": [\"admin\", \"user\", \"verified\"]\n}"
+   },
+   "vars": {
+    "req": [
+     {
+      "name": "user_id",
+      "value": "12345",
+      "enabled": true,
+      "local": false
+     },
+     {
+      "name": "environment",
+      "value": "production",
+      "enabled": true,
+      "local": false
+     }
+    ],
+    "res": [
+     {
+      "name": "response_id",
+      "value": "{{res.id}}",
+      "enabled": true,
+      "local": false
+     },
+     {
+      "name": "processed_at",
+      "value": "{{$timestamp}}",
+      "enabled": true,
+      "local": false
+     }
+    ]
+   },
+   "script": {
+    "req": "const timestamp = Date.now();\nbru.setVar(\"request_timestamp\", timestamp);\nbru.setVar(\"signature\", crypto.createHash('md5').update(timestamp.toString()).digest('hex'));"
+   },
+   "tests": "test(\"Response should be 201\", function() {\n  expect(res.getStatus()).to.eql(201);\n});\n\ntest(\"Response should have user data\", function() {\n  const body = res.getBody();\n  expect(body.username).to.be.ok;\n  expect(body.email).to.be.ok;\n});",
+   "docs": "This endpoint creates a new user account.\nRequires authentication via Bearer token or API key.\nSupports nested JSON structures with arrays.",
+   "examples": 3
+  }
+ },
+ {
+  "name": "examples > Examples functionality > Complex examples with auth > should parse form-data-complex.bru correctly",
+  "kind": "request",
+  "input": "meta {\n  name: Form Data Complex\n  type: http\n  seq: 1\n}\n\npost {\n  url: https://api.example.com/upload\n  body: multipart-form\n  auth: bearer\n}\n\nheaders {\n  content-type: multipart/form-data\n  x-upload-version: v2\n}\n\nauth:basic {\n  username: uploader\n  password: upload-secure-pass\n}\n\nauth:bearer {\n  token: upload-token-abc123xyz\n}\n\nbody:multipart-form {\n  document: @file(/path/to/file.pdf)\n  title: Quarterly Report 2024\n  description: Detailed quarterly financial analysis\n  tags: finance,q4,2024\n}\n\nscript:pre-request {\n  const file = bru.readFile(\"/path/to/file.pdf\");\n  bru.setVar(\"file_size\", file.length);\n  bru.setVar(\"file_name\", \"document.pdf\");\n}\n\nexample {\n  name: File Upload with Metadata\n  description: Upload a file with comprehensive metadata\n  \n  request: {\n    url: https://api.example.com/upload\n    method: post\n    mode: multipartForm\n    headers: {\n      authorization: \"Bearer upload-token-abc123xyz\",\n      x-upload-client: \"bruno\"\n    }\n  \n    body:multipart-form: {\n      document: @file(examples/sample.pdf)\n      title: Sample Document\n      description: This is a sample document for testing\n      category: documents\n      tags: sample,test,documents\n      metadata: {\"author\":\"John Doe\",\"version\":\"1.0\",\"date\":\"2024-01-15\"}\n    }\n  }\n  \n  response: {\n    status: {\n      code: 200\n      text: OK\n    }\n  \n    body: {\n      type: json\n      content: '''\n        {\n          \"id\": \"file-12345\",\n          \"filename\": \"sample.pdf\",\n          \"size\": 245760,\n          \"uploaded_at\": \"2024-01-15T14:30:00Z\",\n          \"status\": \"completed\",\n          \"url\": \"https://cdn.example.com/files/sample.pdf\",\n          \"metadata\": {\n            \"title\": \"Sample Document\",\n            \"description\": \"This is a sample document for testing\",\n            \"category\": \"documents\",\n            \"tags\": [\"sample\", \"test\", \"documents\"]\n          }\n        }\n      '''\n    }\n  }\n}\n\nexample {\n  name: Form URL Encoded Data\n  description: Example with form-urlencoded body type\n  \n  request: {\n    url: https://api.example.com/submit\n    method: post\n    mode: formUrlEncoded\n    headers: {\n      content-type: \"application/x-www-form-urlencoded\",\n      authorization: \"Basic dGVzdDp0ZXN0\"\n    }\n  \n    body:form-urlencoded: {\n      username: testuser\n      password: testpass123\n      remember: true\n    }\n  }\n  \n  response: {\n    status: {\n      code: 200\n      text: OK\n    }\n  \n    body: {\n      type: json\n      content: '''\n        {\n          \"success\": true,\n          \"message\": \"Form submitted successfully\",\n          \"session_id\": \"sess-abc123def456\",\n          \"user\": {\n            \"username\": \"testuser\",\n            \"authenticated\": true\n          }\n        }\n      '''\n    }\n  }\n}\n",
+  "output": {
+   "meta": {
+    "name": "Form Data Complex",
+    "type": "http",
+    "seq": "1"
+   },
+   "http": {
+    "method": "post",
+    "url": "https://api.example.com/upload",
+    "body": "multipart-form",
+    "auth": "bearer"
+   },
+   "headers": [
+    {
+     "name": "content-type",
+     "value": "multipart/form-data",
+     "enabled": true
+    },
+    {
+     "name": "x-upload-version",
+     "value": "v2",
+     "enabled": true
+    }
+   ],
+   "auth": {
+    "basic": {
+     "username": "uploader",
+     "password": "upload-secure-pass"
+    },
+    "bearer": {
+     "token": "upload-token-abc123xyz"
+    }
+   },
+   "body": {
+    "multipartForm": [
+     {
+      "name": "document",
+      "value": [
+       "/path/to/file.pdf"
+      ],
+      "enabled": true,
+      "type": "file",
+      "contentType": ""
+     },
+     {
+      "name": "title",
+      "value": "Quarterly Report 2024",
+      "enabled": true,
+      "type": "text",
+      "contentType": ""
+     },
+     {
+      "name": "description",
+      "value": "Detailed quarterly financial analysis",
+      "enabled": true,
+      "type": "text",
+      "contentType": ""
+     },
+     {
+      "name": "tags",
+      "value": "finance,q4,2024",
+      "enabled": true,
+      "type": "text",
+      "contentType": ""
+     }
+    ]
+   },
+   "script": {
+    "req": "const file = bru.readFile(\"/path/to/file.pdf\");\nbru.setVar(\"file_size\", file.length);\nbru.setVar(\"file_name\", \"document.pdf\");"
+   },
+   "examples": 2
+  }
+ },
+ {
+  "name": "examples > Examples functionality > Complex examples with auth > should parse multiple-examples-variations.bru correctly",
+  "kind": "request",
+  "input": "meta {\n  name: Multiple Examples Variations\n  type: http\n  seq: 1\n}\n\nget {\n  url: https://api.example.com/data\n}\n\nparams:query {\n  page: 1\n  limit: 10\n  sort: desc\n}\n\nheaders {\n  accept: application/json\n  x-client: bruno\n}\n\nauth:bearer {\n  token: token-for-multiple-examples\n}\n\nbody:json {\n  {\n    \"query\": \"search\",\n    \"filters\": []\n  }\n}\n\nexample {\n  name: Simple GET Request\n  description: Basic GET request with minimal data\n  \n  request: {\n    url: https://api.example.com/data?id=123\n    method: get\n    mode: none\n    headers: {\n      accept: \"application/json\"\n    }\n  }\n  \n  response: {\n    status: {\n      code: 200\n      text: OK\n    }\n  \n    body: {\n      type: json\n      content: '''\n        {\n          \"id\": 123,\n          \"name\": \"Item\",\n          \"value\": 42\n        }\n      '''\n    }\n  }\n}\n\nexample {\n  name: Complex Search Query\n  description: GET request with complex query parameters\n  \n  request: {\n    url: https://api.example.com/data?page=1&limit=20&sort=name&order=asc&filter[status]=active&filter[type]=premium\n    method: get\n    mode: none\n    headers: {\n      accept: \"application/json\",\n      x-api-key: \"search-key-789\"\n    }\n  }\n  \n  response: {\n    status: {\n      code: 200\n      text: OK\n    }\n  \n    body: {\n      type: json\n      content: '''\n        {\n          \"data\": [\n            {\n              \"id\": 1,\n              \"name\": \"Premium Item 1\",\n              \"status\": \"active\",\n              \"type\": \"premium\"\n            },\n            {\n              \"id\": 2,\n              \"name\": \"Premium Item 2\",  \n              \"status\": \"active\",\n              \"type\": \"premium\"\n            }\n          ],\n          \"pagination\": {\n            \"page\": 1,\n            \"limit\": 20,\n            \"total\": 2\n          }\n        }\n      '''\n    }\n  }\n}\n\nexample {\n  name: Text Response Example\n  description: Request returning plain text response\n  \n  request: {\n    url: https://api.example.com/data/text\n    method: get\n    mode: none\n    headers: {\n      accept: \"text/plain\"\n    }\n  }\n  \n  response: {\n    status: {\n      code: 200\n      text: OK\n    }\n  \n    body: {\n      type: text\n      content: '''\n        This is a plain text response\n        Multiple lines of content\n        No JSON formatting needed\n      '''\n    }\n  }\n}\n\nexample {\n  name: XML Response with Nested Structure\n  description: Example with complex XML response\n  \n  request: {\n    url: https://api.example.com/data/xml\n    method: get\n    mode: none\n    headers: {\n      accept: \"application/xml\"\n    }\n  }\n  \n  response: {\n    status: {\n      code: 200\n      text: OK\n    }\n  \n    body: {\n      type: xml\n      content: '''\n        <?xml version=\"1.0\" encoding=\"UTF-8\"?>\n        <response>\n          <metadata>\n            <version>1.0</version>\n            <timestamp>2024-01-15T15:00:00Z</timestamp>\n          </metadata>\n          <data>\n            <item id=\"1\">\n              <name>Item One</name>\n              <value>100</value>\n              <nested>\n                <attribute key=\"type\">primary</attribute>\n              </nested>\n            </item>\n            <item id=\"2\">\n              <name>Item Two</name>\n              <value>200</value>\n              <nested>\n                <attribute key=\"type\">secondary</attribute>\n              </nested>\n            </item>\n          </data>\n        </response>\n      '''\n    }\n  }\n}\n\nexample {\n  name: GraphQL Query Example\n  description: Example with GraphQL query body\n  \n  request: {\n    url: https://api.example.com/graphql\n    method: post\n    mode: graphql\n    headers: {\n      content-type: \"application/json\",\n      authorization: \"Bearer graphql-token-xyz\"\n    }\n  \n    body:graphql: {\n      query {\n        user(id: \"123\") {\n          id\n          name\n          email\n          posts {\n            title\n            content\n          }\n        }\n      }\n    }\n  }\n  \n  response: {\n    status: {\n      code: 200\n      text: OK\n    }\n  \n    body: {\n      type: json\n      content: '''\n        {\n          \"data\": {\n            \"user\": {\n              \"id\": \"123\",\n              \"name\": \"John Doe\",\n              \"email\": \"john@example.com\",\n              \"posts\": [\n                {\n                  \"title\": \"First Post\",\n                  \"content\": \"This is my first blog post\"\n                }\n              ]\n            }\n          }\n        }\n      '''\n    }\n  }\n}\n\nexample {\n  name: SPARQL Query Example\n  description: Example with SPARQL query\n  \n  request: {\n    url: https://sparql.example.com/query\n    method: post\n    mode: sparql\n    headers: {\n      content-type: \"application/sparql-query\"\n    }\n  \n    body:sparql: {\n      SELECT ?name ?email WHERE {\n        ?person <http://example.org/name> ?name .\n        ?person <http://example.org/email> ?email .\n        ?person <http://example.org/age> ?age .\n        FILTER(?age > 18)\n      }\n    }\n  }\n  \n  response: {\n    status: {\n      code: 200\n      text: OK\n    }\n  \n    body: {\n      type: json\n      content: '''\n        {\n          \"results\": {\n            \"bindings\": [\n              {\n                \"name\": {\n                  \"value\": \"John Doe\"\n                },\n                \"email\": {\n                  \"value\": \"john@example.com\"\n                }\n              }\n            ]\n          }\n        }\n      '''\n    }\n  }\n}\n",
+  "output": {
+   "meta": {
+    "name": "Multiple Examples Variations",
+    "type": "http",
+    "seq": "1"
+   },
+   "http": {
+    "method": "get",
+    "url": "https://api.example.com/data"
+   },
+   "params": [
+    {
+     "name": "page",
+     "value": "1",
+     "enabled": true,
+     "type": "query"
+    },
+    {
+     "name": "limit",
+     "value": "10",
+     "enabled": true,
+     "type": "query"
+    },
+    {
+     "name": "sort",
+     "value": "desc",
+     "enabled": true,
+     "type": "query"
+    }
+   ],
+   "headers": [
+    {
+     "name": "accept",
+     "value": "application/json",
+     "enabled": true
+    },
+    {
+     "name": "x-client",
+     "value": "bruno",
+     "enabled": true
+    }
+   ],
+   "auth": {
+    "bearer": {
+     "token": "token-for-multiple-examples"
+    }
+   },
+   "body": {
+    "json": "{\n  \"query\": \"search\",\n  \"filters\": []\n}"
+   },
+   "examples": 6
+  }
+ },
+ {
+  "name": "examples > Examples functionality > Complex examples with auth > should parse oauth2-examples.bru correctly",
+  "kind": "request",
+  "input": "meta {\n  name: OAuth2 Examples API\n  type: http\n  seq: 1\n}\n\npost {\n  url: https://api.example.com/oauth/protected\n  body: json\n  auth: oauth2\n}\n\nheaders {\n  content-type: application/json\n}\n\nauth:oauth2 {\n  grant_type: authorization_code\n  callback_url: https://api.example.com/oauth/callback\n  authorization_url: https://oauth.example.com/authorize\n  access_token_url: https://oauth.example.com/token\n  refresh_token_url: https://oauth.example.com/token\n  client_id: my-client-id\n  client_secret: my-client-secret\n  scope: read write\n  state: \n  pkce: true\n  credentials_placement: header\n  credentials_id: authorization\n  token_placement: header\n  token_header_prefix: Bearer\n  auto_fetch_token: true\n  auto_refresh_token: true\n}\n\nbody:json {\n  {\n    \"action\": \"test\",\n    \"data\": {\n      \"message\": \"Protected resource access\"\n    }\n  }\n}\n\nvars:pre-request {\n  oauth_state: {{$uuid}}\n  client_scopes: read,write,admin\n}\n\nscript:pre-request {\n  const state = crypto.randomBytes(16).toString('hex');\n  bru.setVar('oauth_state', state);\n  bru.setVar('timestamp', Date.now());\n}\n\ntests {\n  test(\"Response should be 200\", function() {\n    expect(res.getStatus()).to.eql(200);\n  });\n  \n  test(\"Should have user data in response\", function() {\n    const body = res.getBody();\n    expect(body.access_token).to.be.ok;\n  });\n}\n\ndocs {\n  This collection demonstrates OAuth2 authentication flows.\n  Supports authorization code, client credentials, and password grant types.\n  Examples show token refresh and protected resource access.\n}\n\nexample {\n  name: OAuth2 Protected Resource\n  description: Example accessing resource protected with OAuth2 authorization code flow\n  \n  request: {\n    url: https://api.example.com/oauth/protected\n    method: post\n    mode: json\n    headers: {\n      authorization: \"Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9\",\n      content-type: \"application/json\"\n    }\n  \n    body:json: {\n      {\n        \"action\": \"fetch\",\n        \"resource\": \"user_profile\"\n      }\n    }\n  }\n  \n  response: {\n    status: {\n      code: 200\n      text: OK\n    }\n  \n    body: {\n      type: json\n      content: '''\n        {\n          \"user\": {\n            \"id\": \"123\",\n            \"name\": \"John Doe\",\n            \"email\": \"john@example.com\",\n            \"scopes\": [\"read\", \"write\"]\n          },\n          \"token\": {\n            \"access_token\": \"access_token_abc123\",\n            \"expires_in\": 3600,\n            \"token_type\": \"Bearer\"\n          }\n        }\n      '''\n    }\n  }\n}\n\nexample {\n  name: OAuth2 Token Refresh\n  description: Example demonstrating OAuth2 token refresh flow\n  \n  request: {\n    url: https://api.example.com/oauth/token\n    method: post\n    mode: json\n    headers: {\n      content-type: \"application/json\",\n      accept: \"application/json\"\n    }\n  \n    body:json: {\n      {\n        \"grant_type\": \"refresh_token\",\n        \"refresh_token\": \"refresh_token_xyz789\",\n        \"client_id\": \"my-client-id\",\n        \"client_secret\": \"my-client-secret\"\n      }\n    }\n  }\n  \n  response: {\n    status: {\n      code: 200\n      text: OK\n    }\n  \n    body: {\n      type: json\n      content: '''\n        {\n          \"access_token\": \"new_access_token_def456\",\n          \"refresh_token\": \"new_refresh_token_abc789\",\n          \"expires_in\": 3600,\n          \"token_type\": \"Bearer\",\n          \"scope\": \"read write\"\n        }\n      '''\n    }\n  }\n}\n\nexample {\n  name: OAuth2 Client Credentials\n  description: Example using OAuth2 client credentials grant type\n  \n  request: {\n    url: https://api.example.com/oauth/client-credentials\n    method: post\n    mode: json\n    headers: {\n      content-type: \"application/json\"\n    }\n  \n    body:json: {\n      {\n        \"grant_type\": \"client_credentials\",\n        \"client_id\": \"service-account\",\n        \"client_secret\": \"service-secret-key\",\n        \"scope\": \"admin\"\n      }\n    }\n  }\n  \n  response: {\n    status: {\n      code: 200\n      text: OK\n    }\n  \n    body: {\n      type: json\n      content: '''\n        {\n          \"access_token\": \"service_access_token_123\",\n          \"expires_in\": 7200,\n          \"token_type\": \"Bearer\",\n          \"scope\": \"admin\"\n        }\n      '''\n    }\n  }\n}\n\nexample {\n  name: OAuth2 Password Grant\n  description: Example using OAuth2 password grant (username/password)\n  \n  request: {\n    url: https://api.example.com/oauth/password\n    method: post\n    mode: json\n    headers: {\n      content-type: \"application/json\"\n    }\n  \n    body:json: {\n      {\n        \"grant_type\": \"password\",\n        \"username\": \"user@example.com\",\n        \"password\": \"SecurePass123!\",\n        \"client_id\": \"mobile-app\",\n        \"client_secret\": \"mobile-app-secret\"\n      }\n    }\n  }\n  \n  response: {\n    status: {\n      code: 200\n      text: OK\n    }\n  \n    body: {\n      type: json\n      content: '''\n        {\n          \"access_token\": \"user_access_token_456\",\n          \"refresh_token\": \"user_refresh_token_789\",\n          \"expires_in\": 3600,\n          \"token_type\": \"Bearer\"\n        }\n      '''\n    }\n  }\n}\n",
+  "output": {
+   "meta": {
+    "name": "OAuth2 Examples API",
+    "type": "http",
+    "seq": "1"
+   },
+   "http": {
+    "method": "post",
+    "url": "https://api.example.com/oauth/protected",
+    "body": "json",
+    "auth": "oauth2"
+   },
+   "headers": [
+    {
+     "name": "content-type",
+     "value": "application/json",
+     "enabled": true
+    }
+   ],
+   "auth": {
+    "oauth2": {
+     "grantType": "authorization_code",
+     "callbackUrl": "https://api.example.com/oauth/callback",
+     "authorizationUrl": "https://oauth.example.com/authorize",
+     "accessTokenUrl": "https://oauth.example.com/token",
+     "refreshTokenUrl": "https://oauth.example.com/token",
+     "clientId": "my-client-id",
+     "clientSecret": "my-client-secret",
+     "scope": "read write",
+     "state": "",
+     "pkce": true,
+     "credentialsPlacement": "header",
+     "credentialsId": "authorization",
+     "tokenPlacement": "header",
+     "tokenHeaderPrefix": "Bearer",
+     "tokenQueryKey": "access_token",
+     "autoFetchToken": true,
+     "autoRefreshToken": true
+    }
+   },
+   "body": {
+    "json": "{\n  \"action\": \"test\",\n  \"data\": {\n    \"message\": \"Protected resource access\"\n  }\n}"
+   },
+   "vars": {
+    "req": [
+     {
+      "name": "oauth_state",
+      "value": "{{$uuid}}",
+      "enabled": true,
+      "local": false
+     },
+     {
+      "name": "client_scopes",
+      "value": "read,write,admin",
+      "enabled": true,
+      "local": false
+     }
+    ]
+   },
+   "script": {
+    "req": "const state = crypto.randomBytes(16).toString('hex');\nbru.setVar('oauth_state', state);\nbru.setVar('timestamp', Date.now());"
+   },
+   "tests": "test(\"Response should be 200\", function() {\n  expect(res.getStatus()).to.eql(200);\n});\n\ntest(\"Should have user data in response\", function() {\n  const body = res.getBody();\n  expect(body.access_token).to.be.ok;\n});",
+   "docs": "This collection demonstrates OAuth2 authentication flows.\nSupports authorization code, client credentials, and password grant types.\nExamples show token refresh and protected resource access.",
+   "examples": 4
+  }
+ },
+ {
+  "name": "index > bruToJson > should parse the bru file",
+  "kind": "request",
+  "input": "meta {\n  name: Send Bulk SMS\n  type: http\n  seq: 1\n  tags: [\n    foo\n    bar\n  ]\n}\n\nget {\n  url: https://api.textlocal.in/send/:id\n  body: json\n  auth: bearer\n}\n\nparams:query {\n  apiKey: secret\n  numbers: 998877665\n  \"key with spaces\": is allowed\n  \"colon:parameter\": is allowed\n  \"nested escaped \\\"quote\\\"\": is allowed\n  \"{braces}\": is allowed\n  ~\"disabled:colon:parameter\": is allowed\n  ~message: hello\n}\n\nparams:path {\n  id: 123\n}\n\nheaders {\n  content-type: application/json\n  Authorization: Bearer 123\n  \"key with spaces\": is allowed\n  \"colon:header\": is allowed\n  \"{braces}\": is allowed\n  \"nested escaped \\\"quote\\\"\": is allowed\n  ~\"disabled:colon:header\": is allowed\n  ~transaction-id: {{transactionId}}\n}\n\nauth:awsv4 {\n  accessKeyId: A12345678\n  secretAccessKey: thisisasecret\n  sessionToken: thisisafakesessiontoken\n  service: execute-api\n  region: us-east-1\n  profileName: test_profile\n}\n\nauth:basic {\n  username: john\n  password: secret\n}\n\nauth:wsse {\n  username: john\n  password: secret\n}\n\nauth:bearer {\n  token: 123\n}\n\nauth:digest {\n  username: john\n  password: secret\n}\n\nauth:oauth2 {\n  grant_type: authorization_code\n  callback_url: http://localhost:8080/api/auth/oauth2/authorization_code/callback\n  authorization_url: http://localhost:8080/api/auth/oauth2/authorization_code/authorize\n  access_token_url: http://localhost:8080/api/auth/oauth2/authorization_code/token\n  refresh_token_url: \n  client_id: client_id_1\n  client_secret: client_secret_1\n  scope: read write\n  state: 807061d5f0be\n  pkce: false\n  credentials_placement: body\n  credentials_id: credentials\n  token_placement: header\n  token_header_prefix: Bearer\n  auto_fetch_token: true\n  auto_refresh_token: true\n}\n\nbody:json {\n  {\n    \"hello\": \"world\"\n  }\n}\n\nbody:text {\n  This is a text body\n}\n\nbody:xml {\n  <xml>\n    <name>John</name>\n    <age>30</age>\n  </xml>\n}\n\nbody:sparql {\n  SELECT * WHERE {\n    ?subject ?predicate ?object .\n  }\n  LIMIT 10\n}\n\nbody:form-urlencoded {\n  apikey: secret\n  numbers: +91998877665\n  \"key with spaces\": is allowed\n  \"colon:parameter\": is allowed\n  \"nested escaped \\\"quote\\\"\": is allowed\n  \"{braces}\": is allowed\n  ~message: hello\n  ~\"disabled colon:parameter\": is allowed\n}\n\nbody:multipart-form {\n  apikey: secret\n  numbers: +91998877665\n  \"key with spaces\": is allowed\n  \"colon:part\": is allowed\n  \"nested escaped \\\"quote\\\"\": is allowed\n  \"{braces}\": is allowed\n  ~message: hello\n  ~\"disabled colon:part\": is allowed\n}\n\nbody:file {\n  file: @file(path/to/file.json) @contentType(application/json)\n  file: @file(path/to/file.json) @contentType(application/json)\n  ~file: @file(path/to/file2.json) @contentType(application/json)\n}\n\nbody:graphql {\n  {\n    launchesPast {\n      launch_site {\n        site_name\n      }\n      launch_success\n    }\n  }\n}\n\nbody:graphql:vars {\n  {\n    \"limit\": 5\n  }\n}\n\nvars:pre-request {\n  departingDate: 2020-01-01\n  ~returningDate: 2020-01-02\n}\n\nvars:post-response {\n  token: $res.body.token\n  @orderNumber: $res.body.orderNumber\n  ~petId: $res.body.id\n  ~@transactionId: $res.body.transactionId\n}\n\nassert {\n  $res.status: 200\n  ~$res.body.message: success\n}\n\nscript:pre-request {\n  const foo = 'bar';\n}\n\ntests {\n  function onResponse(request, response) {\n    expect(response.status).to.equal(200);\n  }\n}\n\ndocs {\n  This request needs auth token to be set in the headers.\n}\n",
+  "output": {
+   "meta": {
+    "name": "Send Bulk SMS",
+    "type": "http",
+    "seq": "1",
+    "tags": [
+     "foo",
+     "bar"
+    ]
+   },
+   "http": {
+    "method": "get",
+    "url": "https://api.textlocal.in/send/:id",
+    "body": "json",
+    "auth": "bearer"
+   },
+   "params": [
+    {
+     "name": "apiKey",
+     "value": "secret",
+     "enabled": true,
+     "type": "query"
+    },
+    {
+     "name": "numbers",
+     "value": "998877665",
+     "enabled": true,
+     "type": "query"
+    },
+    {
+     "name": "key with spaces",
+     "value": "is allowed",
+     "enabled": true,
+     "type": "query"
+    },
+    {
+     "name": "colon:parameter",
+     "value": "is allowed",
+     "enabled": true,
+     "type": "query"
+    },
+    {
+     "name": "nested escaped \"quote\"",
+     "value": "is allowed",
+     "enabled": true,
+     "type": "query"
+    },
+    {
+     "name": "{braces}",
+     "value": "is allowed",
+     "enabled": true,
+     "type": "query"
+    },
+    {
+     "name": "disabled:colon:parameter",
+     "value": "is allowed",
+     "enabled": false,
+     "type": "query"
+    },
+    {
+     "name": "message",
+     "value": "hello",
+     "enabled": false,
+     "type": "query"
+    },
+    {
+     "name": "id",
+     "value": "123",
+     "enabled": true,
+     "type": "path"
+    }
+   ],
+   "headers": [
+    {
+     "name": "content-type",
+     "value": "application/json",
+     "enabled": true
+    },
+    {
+     "name": "Authorization",
+     "value": "Bearer 123",
+     "enabled": true
+    },
+    {
+     "name": "key with spaces",
+     "value": "is allowed",
+     "enabled": true
+    },
+    {
+     "name": "colon:header",
+     "value": "is allowed",
+     "enabled": true
+    },
+    {
+     "name": "{braces}",
+     "value": "is allowed",
+     "enabled": true
+    },
+    {
+     "name": "nested escaped \"quote\"",
+     "value": "is allowed",
+     "enabled": true
+    },
+    {
+     "name": "disabled:colon:header",
+     "value": "is allowed",
+     "enabled": false
+    },
+    {
+     "name": "transaction-id",
+     "value": "{{transactionId}}",
+     "enabled": false
+    }
+   ],
+   "auth": {
+    "awsv4": {
+     "accessKeyId": "A12345678",
+     "secretAccessKey": "thisisasecret",
+     "sessionToken": "thisisafakesessiontoken",
+     "service": "execute-api",
+     "region": "us-east-1",
+     "profileName": "test_profile"
+    },
+    "basic": {
+     "username": "john",
+     "password": "secret"
+    },
+    "wsse": {
+     "username": "john",
+     "password": "secret"
+    },
+    "bearer": {
+     "token": "123"
+    },
+    "digest": {
+     "username": "john",
+     "password": "secret"
+    },
+    "oauth2": {
+     "grantType": "authorization_code",
+     "callbackUrl": "http://localhost:8080/api/auth/oauth2/authorization_code/callback",
+     "authorizationUrl": "http://localhost:8080/api/auth/oauth2/authorization_code/authorize",
+     "accessTokenUrl": "http://localhost:8080/api/auth/oauth2/authorization_code/token",
+     "refreshTokenUrl": "",
+     "clientId": "client_id_1",
+     "clientSecret": "client_secret_1",
+     "scope": "read write",
+     "state": "807061d5f0be",
+     "pkce": false,
+     "credentialsPlacement": "body",
+     "credentialsId": "credentials",
+     "tokenPlacement": "header",
+     "tokenHeaderPrefix": "Bearer",
+     "tokenQueryKey": "access_token",
+     "autoFetchToken": true,
+     "autoRefreshToken": true
+    }
+   },
+   "body": {
+    "json": "{\n  \"hello\": \"world\"\n}",
+    "text": "This is a text body",
+    "xml": "<xml>\n  <name>John</name>\n  <age>30</age>\n</xml>",
+    "sparql": "SELECT * WHERE {\n  ?subject ?predicate ?object .\n}\nLIMIT 10",
+    "formUrlEncoded": [
+     {
+      "name": "apikey",
+      "value": "secret",
+      "enabled": true
+     },
+     {
+      "name": "numbers",
+      "value": "+91998877665",
+      "enabled": true
+     },
+     {
+      "name": "key with spaces",
+      "value": "is allowed",
+      "enabled": true
+     },
+     {
+      "name": "colon:parameter",
+      "value": "is allowed",
+      "enabled": true
+     },
+     {
+      "name": "nested escaped \"quote\"",
+      "value": "is allowed",
+      "enabled": true
+     },
+     {
+      "name": "{braces}",
+      "value": "is allowed",
+      "enabled": true
+     },
+     {
+      "name": "message",
+      "value": "hello",
+      "enabled": false
+     },
+     {
+      "name": "disabled colon:parameter",
+      "value": "is allowed",
+      "enabled": false
+     }
+    ],
+    "multipartForm": [
+     {
+      "name": "apikey",
+      "value": "secret",
+      "enabled": true,
+      "type": "text",
+      "contentType": ""
+     },
+     {
+      "name": "numbers",
+      "value": "+91998877665",
+      "enabled": true,
+      "type": "text",
+      "contentType": ""
+     },
+     {
+      "name": "key with spaces",
+      "value": "is allowed",
+      "enabled": true,
+      "type": "text",
+      "contentType": ""
+     },
+     {
+      "name": "colon:part",
+      "value": "is allowed",
+      "enabled": true,
+      "type": "text",
+      "contentType": ""
+     },
+     {
+      "name": "nested escaped \"quote\"",
+      "value": "is allowed",
+      "enabled": true,
+      "type": "text",
+      "contentType": ""
+     },
+     {
+      "name": "{braces}",
+      "value": "is allowed",
+      "enabled": true,
+      "type": "text",
+      "contentType": ""
+     },
+     {
+      "name": "message",
+      "value": "hello",
+      "enabled": false,
+      "type": "text",
+      "contentType": ""
+     },
+     {
+      "name": "disabled colon:part",
+      "value": "is allowed",
+      "enabled": false,
+      "type": "text",
+      "contentType": ""
+     }
+    ],
+    "file": [
+     {
+      "contentType": "application/json",
+      "filePath": "path/to/file.json",
+      "selected": true
+     },
+     {
+      "contentType": "application/json",
+      "filePath": "path/to/file.json",
+      "selected": true
+     },
+     {
+      "contentType": "application/json",
+      "filePath": "path/to/file2.json",
+      "selected": false
+     }
+    ],
+    "graphql": {
+     "query": "{\n  launchesPast {\n    launch_site {\n      site_name\n    }\n    launch_success\n  }\n}",
+     "variables": "{\n  \"limit\": 5\n}"
+    }
+   },
+   "vars": {
+    "req": [
+     {
+      "name": "departingDate",
+      "value": "2020-01-01",
+      "enabled": true,
+      "local": false
+     },
+     {
+      "name": "returningDate",
+      "value": "2020-01-02",
+      "enabled": false,
+      "local": false
+     }
+    ],
+    "res": [
+     {
+      "name": "token",
+      "value": "$res.body.token",
+      "enabled": true,
+      "local": false
+     },
+     {
+      "name": "orderNumber",
+      "value": "$res.body.orderNumber",
+      "enabled": true,
+      "local": true
+     },
+     {
+      "name": "petId",
+      "value": "$res.body.id",
+      "enabled": false,
+      "local": false
+     },
+     {
+      "name": "transactionId",
+      "value": "$res.body.transactionId",
+      "enabled": false,
+      "local": true
+     }
+    ]
+   },
+   "assertions": [
+    {
+     "name": "$res.status",
+     "value": "200",
+     "enabled": true
+    },
+    {
+     "name": "$res.body.message",
+     "value": "success",
+     "enabled": false
+    }
+   ],
+   "script": {
+    "req": "const foo = 'bar';"
+   },
+   "tests": "function onResponse(request, response) {\n  expect(response.status).to.equal(200);\n}",
+   "docs": "This request needs auth token to be set in the headers."
+  }
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Basic List Functionality > Valid List Syntax > should parse simple list with proper indentation",
+  "kind": "request",
+  "input": "\nmeta {\n  tags: [\n    tag_1\n    tag_2\n  ]\n}\n",
+  "output": {
+   "meta": {
+    "tags": [
+     "tag_1",
+     "tag_2"
+    ],
+    "seq": 1,
+    "type": "http"
+   }
+  }
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Basic List Functionality > Valid List Syntax > should parse list with mixed properties",
+  "kind": "request",
+  "input": "\nmeta {\n  name: request_name\n  tags: [\n    regression\n    smoke_test\n  ]\n  type: http\n}\n",
+  "output": {
+   "meta": {
+    "name": "request_name",
+    "tags": [
+     "regression",
+     "smoke_test"
+    ],
+    "type": "http",
+    "seq": 1
+   }
+  }
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Basic List Functionality > Valid List Syntax > should parse list with varying indentation inside list",
+  "kind": "request",
+  "input": "\nmeta {\n  tags: [\n  tag_1\n    tag_2\n      tag_3\n  ]\n}\n",
+  "output": {
+   "meta": {
+    "tags": [
+     "tag_1",
+     "tag_2",
+     "tag_3"
+    ],
+    "seq": 1,
+    "type": "http"
+   }
+  }
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Basic List Functionality > Valid List Syntax > should parse list with alphanumeric, underscore, and hyphen characters",
+  "kind": "request",
+  "input": "\nmeta {\n  tags: [\n    tag-with-hyphens\n    tag_with_underscores\n    tag123numbers\n    CamelCaseTag\n  ]\n}\n",
+  "output": {
+   "meta": {
+    "tags": [
+     "tag-with-hyphens",
+     "tag_with_underscores",
+     "tag123numbers",
+     "CamelCaseTag"
+    ],
+    "seq": 1,
+    "type": "http"
+   }
+  }
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Basic List Functionality > Invalid List Syntax > should fail when list items have no indentation",
+  "kind": "request",
+  "input": "\nmeta {\n  tags: [\n    tag_1\ntag_2\n  ]\n}\n"
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Basic List Functionality > Invalid List Syntax > should fail when list has empty lines between items",
+  "kind": "request",
+  "input": "\nmeta {\n  tags: [\n    tag_1\n    \n    tag_2\n  ]\n}\n"
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Basic List Functionality > Invalid List Syntax > should fail when list opening bracket is on same line as first item",
+  "kind": "request",
+  "input": "\nmeta {\n  tags: [tag_1\n  tag_2\n  ]\n}\n"
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Basic List Functionality > Invalid List Syntax > should fail when list closing bracket is on same line as last item",
+  "kind": "request",
+  "input": "\nmeta {\n  tags: [\n    tag_1\n    tag_2]\n}\n"
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Basic List Functionality > Invalid List Syntax > should fail when list items contain invalid characters - variation 1",
+  "kind": "request",
+  "input": "\nmeta {\n  tags: [\n    tag*1\n    tag@2\n  ]\n}\n"
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Basic List Functionality > Invalid List Syntax > should fail when list items contain spaces",
+  "kind": "request",
+  "input": "\nmeta {\n  tags: [\n    tag with spaces\n    another-tag\n  ]\n}\n"
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Basic List Functionality > Invalid List Syntax > should fail when list items contain invalid characters - variation 2",
+  "kind": "request",
+  "input": "\nmeta {\n  tags: [\n    tag_1,\n    tag_2\n  ]\n}\n"
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Basic List Functionality > Invalid List Syntax > should fail when first list item has no indentation",
+  "kind": "request",
+  "input": "\nmeta {\n  tags: [ tag_1\n    tag_2\n  ]\n}\n"
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Basic List Functionality > Invalid List Syntax > should fail when list item are not seperated by atleast one newline",
+  "kind": "request",
+  "input": "\nmeta {\n  tags: [ \n    tag_1\n    tag_2 tag_3\n  ]\n}\n"
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Basic List Functionality > Invalid List Syntax > should not parse empty list",
+  "kind": "request",
+  "input": "\nmeta {\n  tags: [\n  ]\n}\n"
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Basic List Functionality > String Values That Look Like Lists > should parse inline bracketed strings as regular values",
+  "kind": "request",
+  "input": "\nmeta {\n  name: [some name]\n  tags: [\n    actual_list_item\n  ]\n}\n",
+  "output": {
+   "meta": {
+    "name": "[some name]",
+    "tags": [
+     "actual_list_item"
+    ],
+    "seq": 1,
+    "type": "http"
+   }
+  }
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Basic List Functionality > String Values That Look Like Lists > should parse bracketed strings with spaces as regular values",
+  "kind": "request",
+  "input": "\nmeta {\n  name: [ this is the name ]\n  tags: [\n    tag_1\n    tag_2\n  ]\n}\n",
+  "output": {
+   "meta": {
+    "name": "[ this is the name ]",
+    "tags": [
+     "tag_1",
+     "tag_2"
+    ],
+    "seq": 1,
+    "type": "http"
+   }
+  }
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Basic List Functionality > String Values That Look Like Lists > should fail when multiline bracketed strings are malformed",
+  "kind": "request",
+  "input": "\nmeta {\n  name: [this spans\n  multiple lines\n  ]\n}\n"
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Lists in Meta Block > should parse tags in meta block",
+  "kind": "request",
+  "input": "\nmeta {\n  name: API Test\n  tags: [\n    api\n    integration\n    v1\n  ]\n}\n",
+  "output": {
+   "meta": {
+    "name": "API Test",
+    "tags": [
+     "api",
+     "integration",
+     "v1"
+    ],
+    "seq": 1,
+    "type": "http"
+   }
+  }
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Lists in Meta Block > should parse custom list properties in meta block",
+  "kind": "request",
+  "input": "\nmeta {\n  categories: [\n    user-management\n    auth\n  ]\n  environments: [\n    staging\n    production\n  ]\n}\n",
+  "output": {
+   "meta": {
+    "categories": [
+     "user-management",
+     "auth"
+    ],
+    "environments": [
+     "staging",
+     "production"
+    ],
+    "seq": 1,
+    "type": "http"
+   }
+  }
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Lists type content in Body Blocks > should parse bru file with a text body block that has list type values - variation 2",
+  "kind": "request",
+  "input": "\nmeta {\n  name: [name]\n  tags: [\n    tag_1\n    tag_2\n  ]\n}\nbody:text {\n  meta {\n    name: [name]\n    tags: [\n      tag_1\n      tag_2\n    ]\n  }\n}\n",
+  "output": {
+   "meta": {
+    "name": "[name]",
+    "tags": [
+     "tag_1",
+     "tag_2"
+    ],
+    "seq": 1,
+    "type": "http"
+   },
+   "body": {
+    "text": "meta {\n  name: [name]\n  tags: [\n    tag_1\n    tag_2\n  ]\n}"
+   }
+  }
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Lists type content in Body Blocks > should parse bru file with a json body block that has list type values - variation 2",
+  "kind": "request",
+  "input": "\nmeta {\n  name: [name]\n  tags: [\n    tag_1\n    tag_2\n  ]\n}\nbody:json {\n  meta {\n    name: [name]\n    tags: [\n      tag_1\n      tag_2\n    ]\n  }\n}\n",
+  "output": {
+   "meta": {
+    "name": "[name]",
+    "tags": [
+     "tag_1",
+     "tag_2"
+    ],
+    "seq": 1,
+    "type": "http"
+   },
+   "body": {
+    "json": "meta {\n  name: [name]\n  tags: [\n    tag_1\n    tag_2\n  ]\n}"
+   }
+  }
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Lists type content in Body Blocks > should parse bru file with a json body block that has array values",
+  "kind": "request",
+  "input": "\nmeta {\n  name: [name]\n  tags: [\n    tag_1\n    tag_2\n  ]\n}\nbody:json {\n  {\n    array: [\n      \"1\",\n      \"2\",\n      \"3\"\n    ]\n  }\n}\n",
+  "output": {
+   "meta": {
+    "name": "[name]",
+    "tags": [
+     "tag_1",
+     "tag_2"
+    ],
+    "seq": 1,
+    "type": "http"
+   },
+   "body": {
+    "json": "{\n  array: [\n    \"1\",\n    \"2\",\n    \"3\"\n  ]\n}"
+   }
+  }
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Lists type content in Body Blocks > should parse bru file with a json body block that has array of objects - variation 1",
+  "kind": "request",
+  "input": "\nmeta {\n  name: [name]\n  tags: [\n    tag_1\n    tag_2\n  ]\n}\nbody:json {\n  {\n    array: [\n      {\n        \"id\": 1\n      },\n      {\n        \"id\": 2\n      },\n      {\n        \"id\": 3\n      }\n    ]\n  }\n}\n",
+  "output": {
+   "meta": {
+    "name": "[name]",
+    "tags": [
+     "tag_1",
+     "tag_2"
+    ],
+    "seq": 1,
+    "type": "http"
+   },
+   "body": {
+    "json": "{\n  array: [\n    {\n      \"id\": 1\n    },\n    {\n      \"id\": 2\n    },\n    {\n      \"id\": 3\n    }\n  ]\n}"
+   }
+  }
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Lists type content in Body Blocks > should parse bru file with a json body block that has array of objects - variation 2",
+  "kind": "request",
+  "input": "\nmeta {\n  name: [name]\n  tags: [\n    tag_1\n    tag_2\n  ]\n}\nbody:json {\n  [{\n    \"foo\": \"bar\"\n  }]\n}\n",
+  "output": {
+   "meta": {
+    "name": "[name]",
+    "tags": [
+     "tag_1",
+     "tag_2"
+    ],
+    "seq": 1,
+    "type": "http"
+   },
+   "body": {
+    "json": "[{\n  \"foo\": \"bar\"\n}]"
+   }
+  }
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Lists type content in Body Blocks > should parse bru file with a json body block that has array of objects - variation 3",
+  "kind": "request",
+  "input": "\nmeta {\n  name: [name]\n  tags: [\n    tag_1\n    tag_2\n  ]\n}\nbody:json {\n  [{\"foo\": \"bar\"}]\n}\n",
+  "output": {
+   "meta": {
+    "name": "[name]",
+    "tags": [
+     "tag_1",
+     "tag_2"
+    ],
+    "seq": 1,
+    "type": "http"
+   },
+   "body": {
+    "json": "[{\"foo\": \"bar\"}]"
+   }
+  }
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Lists type content in Body Blocks > should parse bru file with a json body block that has objects and arrays - variation 1",
+  "kind": "request",
+  "input": "\nmeta {\n  name: [name]\n  tags: [\n    tag_1\n    tag_2\n  ]\n}\nbody:json {\n  {\n    object: {\n      array: [\n        {\n          \"id\": 1\n        },\n        {\n          \"id\": 2\n        },\n        {\n          \"id\": 3\n        }\n      ]\n    }\n  }\n}\n",
+  "output": {
+   "meta": {
+    "name": "[name]",
+    "tags": [
+     "tag_1",
+     "tag_2"
+    ],
+    "seq": 1,
+    "type": "http"
+   },
+   "body": {
+    "json": "{\n  object: {\n    array: [\n      {\n        \"id\": 1\n      },\n      {\n        \"id\": 2\n      },\n      {\n        \"id\": 3\n      }\n    ]\n  }\n}"
+   }
+  }
+ },
+ {
+  "name": "list > List Support in BruFile Blocks > Lists type content in Body Blocks > should parse bru file with a json body block with complex arrays",
+  "kind": "request",
+  "input": "\nmeta {\n  name: [name]\n  tags: [\n    tag_1\n    tag_2\n  ]\n}\nbody:json {\n  [\n    \"string\",\n    array: [\n      \"tag_1\",\n      \"tag_2\"\n    ],\n    object: {\n      array: [\n        {\n          \"id\": 1\n        },\n        {\n          \"id\": 2\n        },\n        {\n          \"id\": 3\n        }\n      ]\n    }\n  ]\n}\n",
+  "output": {
+   "meta": {
+    "name": "[name]",
+    "tags": [
+     "tag_1",
+     "tag_2"
+    ],
+    "seq": 1,
+    "type": "http"
+   },
+   "body": {
+    "json": "[\n  \"string\",\n  array: [\n    \"tag_1\",\n    \"tag_2\"\n  ],\n  object: {\n    array: [\n      {\n        \"id\": 1\n      },\n      {\n        \"id\": 2\n      },\n      {\n        \"id\": 3\n      }\n    ]\n  }\n]"
+   }
+  }
+ },
+ {
+  "name": "oauth2-additional-params > OAuth2 Additional Parameters - request level > should parse all oauth2 additional parameters config types together",
+  "kind": "request",
+  "input": "meta {\n  name: OAuth2 Additional Params Test\n  type: http\n}\n\nget {\n  url: https://api.usebruno.com/protected\n}\n\nauth:oauth2 {\n  grant_type: authorization_code\n  client_id: bruno-client-id\n  client_secret: bruno-client-secret\n  authorization_url: https://auth.usebruno.com/oauth/authorize\n  access_token_url: https://auth.usebruno.com/oauth/token\n}\n\nauth:oauth2:additional_params:auth_req:headers {\n  auth-header: auth-header-value\n  ~disabled-auth-header: disabled-auth-header-value\n}\n\nauth:oauth2:additional_params:auth_req:queryparams {\n  auth-query-param: auth-query-param-value\n  ~disabled-auth-query-param: disabled-auth-query-param-value\n}\n\nauth:oauth2:additional_params:access_token_req:headers {\n  token-header: token-header-value\n  ~disabled-token-header: disabled-token-header-value\n}\n\nauth:oauth2:additional_params:access_token_req:queryparams {\n  token-query-param: token-query-param-value\n  ~disabled-token-query-param: disabled-token-query-param-value\n}\n\nauth:oauth2:additional_params:access_token_req:body {\n  token-body: token-body-value\n  ~disabled-token-body: disabled-token-body-value\n}\n\nauth:oauth2:additional_params:refresh_token_req:headers {\n  refresh-header: refresh-header-value\n  ~disabled-refresh-header: disabled-refresh-header-value\n}\n\nauth:oauth2:additional_params:refresh_token_req:queryparams {\n  refresh-query-param: refresh-query-param-value\n  ~disabled-refresh-query-param: disabled-refresh-query-param-value\n}\n\nauth:oauth2:additional_params:refresh_token_req:body {\n  refresh-body: refresh-body-value\n  ~disabled-refresh-body: disabled-refresh-body-value\n}",
+  "output": {
+   "meta": {
+    "name": "OAuth2 Additional Params Test",
+    "type": "http",
+    "seq": 1
+   },
+   "http": {
+    "method": "get",
+    "url": "https://api.usebruno.com/protected"
+   },
+   "auth": {
+    "oauth2": {
+     "grantType": "authorization_code",
+     "callbackUrl": "",
+     "authorizationUrl": "https://auth.usebruno.com/oauth/authorize",
+     "accessTokenUrl": "https://auth.usebruno.com/oauth/token",
+     "refreshTokenUrl": "",
+     "clientId": "bruno-client-id",
+     "clientSecret": "bruno-client-secret",
+     "scope": "",
+     "state": "",
+     "pkce": false,
+     "credentialsPlacement": "body",
+     "credentialsId": "credentials",
+     "tokenPlacement": "header",
+     "tokenHeaderPrefix": "",
+     "tokenQueryKey": "access_token",
+     "autoFetchToken": true,
+     "autoRefreshToken": false
+    }
+   },
+   "oauth2_additional_parameters_auth_req_headers": [
+    {
+     "name": "auth-header",
+     "value": "auth-header-value",
+     "enabled": true
+    },
+    {
+     "name": "disabled-auth-header",
+     "value": "disabled-auth-header-value",
+     "enabled": false
+    }
+   ],
+   "oauth2_additional_parameters_auth_req_queryparams": [
+    {
+     "name": "auth-query-param",
+     "value": "auth-query-param-value",
+     "enabled": true
+    },
+    {
+     "name": "disabled-auth-query-param",
+     "value": "disabled-auth-query-param-value",
+     "enabled": false
+    }
+   ],
+   "oauth2_additional_parameters_access_token_req_headers": [
+    {
+     "name": "token-header",
+     "value": "token-header-value",
+     "enabled": true
+    },
+    {
+     "name": "disabled-token-header",
+     "value": "disabled-token-header-value",
+     "enabled": false
+    }
+   ],
+   "oauth2_additional_parameters_access_token_req_queryparams": [
+    {
+     "name": "token-query-param",
+     "value": "token-query-param-value",
+     "enabled": true
+    },
+    {
+     "name": "disabled-token-query-param",
+     "value": "disabled-token-query-param-value",
+     "enabled": false
+    }
+   ],
+   "oauth2_additional_parameters_access_token_req_bodyvalues": [
+    {
+     "name": "token-body",
+     "value": "token-body-value",
+     "enabled": true
+    },
+    {
+     "name": "disabled-token-body",
+     "value": "disabled-token-body-value",
+     "enabled": false
+    }
+   ],
+   "oauth2_additional_parameters_refresh_token_req_headers": [
+    {
+     "name": "refresh-header",
+     "value": "refresh-header-value",
+     "enabled": true
+    },
+    {
+     "name": "disabled-refresh-header",
+     "value": "disabled-refresh-header-value",
+     "enabled": false
+    }
+   ],
+   "oauth2_additional_parameters_refresh_token_req_queryparams": [
+    {
+     "name": "refresh-query-param",
+     "value": "refresh-query-param-value",
+     "enabled": true
+    },
+    {
+     "name": "disabled-refresh-query-param",
+     "value": "disabled-refresh-query-param-value",
+     "enabled": false
+    }
+   ],
+   "oauth2_additional_parameters_refresh_token_req_bodyvalues": [
+    {
+     "name": "refresh-body",
+     "value": "refresh-body-value",
+     "enabled": true
+    },
+    {
+     "name": "disabled-refresh-body",
+     "value": "disabled-refresh-body-value",
+     "enabled": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "oauth2-additional-params > OAuth2 Additional Parameters - collection/folder level > should parse all oauth2 additional parameters config types together",
+  "kind": "collection",
+  "input": "auth {\n  mode: oauth2\n}\n\nauth:oauth2 {\n  grant_type: authorization_code\n  client_id: bruno-client-id\n  client_secret: bruno-client-secret\n  authorization_url: https://auth.usebruno.com/oauth/authorize\n  access_token_url: https://auth.usebruno.com/oauth/token\n}\n\nauth:oauth2:additional_params:auth_req:headers {\n  auth-header: auth-header-value\n  ~disabled-auth-header: disabled-auth-header-value\n}\n\nauth:oauth2:additional_params:auth_req:queryparams {\n  auth-query-param: auth-query-param-value\n  ~disabled-auth-query-param: disabled-auth-query-param-value\n}\n\nauth:oauth2:additional_params:access_token_req:headers {\n  token-header: token-header-value\n  ~disabled-token-header: disabled-token-header-value\n}\n\nauth:oauth2:additional_params:access_token_req:queryparams {\n  token-query-param: token-query-param-value\n  ~disabled-token-query-param: disabled-token-query-param-value\n}\n\nauth:oauth2:additional_params:access_token_req:body {\n  token-body: token-body-value\n  ~disabled-token-body: disabled-token-body-value\n}\n\nauth:oauth2:additional_params:refresh_token_req:headers {\n  refresh-header: refresh-header-value\n  ~disabled-refresh-header: disabled-refresh-header-value\n}\n\nauth:oauth2:additional_params:refresh_token_req:queryparams {\n  refresh-query-param: refresh-query-param-value\n  ~disabled-refresh-query-param: disabled-refresh-query-param-value\n}\n\nauth:oauth2:additional_params:refresh_token_req:body {\n  refresh-body: refresh-body-value\n  ~disabled-refresh-body: disabled-refresh-body-value\n}",
+  "output": {
+   "auth": {
+    "mode": "oauth2",
+    "oauth2": {
+     "grantType": "authorization_code",
+     "callbackUrl": "",
+     "authorizationUrl": "https://auth.usebruno.com/oauth/authorize",
+     "accessTokenUrl": "https://auth.usebruno.com/oauth/token",
+     "refreshTokenUrl": "",
+     "clientId": "bruno-client-id",
+     "clientSecret": "bruno-client-secret",
+     "scope": "",
+     "state": "",
+     "pkce": false,
+     "credentialsPlacement": "body",
+     "credentialsId": "credentials",
+     "tokenPlacement": "header",
+     "tokenHeaderPrefix": "",
+     "tokenQueryKey": "access_token",
+     "autoFetchToken": true,
+     "autoRefreshToken": false
+    }
+   },
+   "oauth2_additional_parameters_auth_req_headers": [
+    {
+     "name": "auth-header",
+     "value": "auth-header-value",
+     "enabled": true
+    },
+    {
+     "name": "disabled-auth-header",
+     "value": "disabled-auth-header-value",
+     "enabled": false
+    }
+   ],
+   "oauth2_additional_parameters_auth_req_queryparams": [
+    {
+     "name": "auth-query-param",
+     "value": "auth-query-param-value",
+     "enabled": true
+    },
+    {
+     "name": "disabled-auth-query-param",
+     "value": "disabled-auth-query-param-value",
+     "enabled": false
+    }
+   ],
+   "oauth2_additional_parameters_access_token_req_headers": [
+    {
+     "name": "token-header",
+     "value": "token-header-value",
+     "enabled": true
+    },
+    {
+     "name": "disabled-token-header",
+     "value": "disabled-token-header-value",
+     "enabled": false
+    }
+   ],
+   "oauth2_additional_parameters_access_token_req_queryparams": [
+    {
+     "name": "token-query-param",
+     "value": "token-query-param-value",
+     "enabled": true
+    },
+    {
+     "name": "disabled-token-query-param",
+     "value": "disabled-token-query-param-value",
+     "enabled": false
+    }
+   ],
+   "oauth2_additional_parameters_access_token_req_bodyvalues": [
+    {
+     "name": "token-body",
+     "value": "token-body-value",
+     "enabled": true
+    },
+    {
+     "name": "disabled-token-body",
+     "value": "disabled-token-body-value",
+     "enabled": false
+    }
+   ],
+   "oauth2_additional_parameters_refresh_token_req_headers": [
+    {
+     "name": "refresh-header",
+     "value": "refresh-header-value",
+     "enabled": true
+    },
+    {
+     "name": "disabled-refresh-header",
+     "value": "disabled-refresh-header-value",
+     "enabled": false
+    }
+   ],
+   "oauth2_additional_parameters_refresh_token_req_queryparams": [
+    {
+     "name": "refresh-query-param",
+     "value": "refresh-query-param-value",
+     "enabled": true
+    },
+    {
+     "name": "disabled-refresh-query-param",
+     "value": "disabled-refresh-query-param-value",
+     "enabled": false
+    }
+   ],
+   "oauth2_additional_parameters_refresh_token_req_bodyvalues": [
+    {
+     "name": "refresh-body",
+     "value": "refresh-body-value",
+     "enabled": true
+    },
+    {
+     "name": "disabled-refresh-body",
+     "value": "disabled-refresh-body-value",
+     "enabled": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "script > script parser > should parse request script",
+  "kind": "request",
+  "input": "\nscript:pre-request {\n  $req.setHeader('Content-Type', 'application/json');\n}\n",
+  "output": {
+   "script": {
+    "req": "$req.setHeader('Content-Type', 'application/json');"
+   }
+  }
+ },
+ {
+  "name": "script > script parser > should parse response script",
+  "kind": "request",
+  "input": "\nscript:post-response {\n  expect(response.status).to.equal(200);\n}\n",
+  "output": {
+   "script": {
+    "res": "expect(response.status).to.equal(200);"
+   }
+  }
+ },
+ {
+  "name": "settings > Settings Conversion Tests > parse (BRU to JSON) > should parse minimal settings from BRU to JSON",
+  "kind": "request",
+  "input": "meta {\n  name: Settings Minimal Test\n  type: http\n  seq: 2\n}\n\npost {\n  url: https://api.example.com/minimal\n}\n\nsettings {\n  encodeUrl: false\n  timeout: 5000\n}\n",
+  "output": {
+   "meta": {
+    "name": "Settings Minimal Test",
+    "type": "http",
+    "seq": "2"
+   },
+   "http": {
+    "method": "post",
+    "url": "https://api.example.com/minimal"
+   },
+   "settings": {
+    "encodeUrl": false,
+    "timeout": 5000
+   }
+  }
+ },
+ {
+  "name": "settings > Settings Conversion Tests > round-trip conversion > should maintain data integrity through JSON -> BRU -> JSON conversion",
+  "kind": "request",
+  "input": "meta {\n  name: Settings All Options Test\n  type: http\n  seq: 3\n}\n\nput {\n  url: https://api.example.com/all-options\n}\n\nheaders {\n  content-type: application/json\n}\n\nbody:json {\n  {\n    \"test\": \"data\"\n  }\n}\n\nsettings {\n  encodeUrl: true\n  followRedirects: false\n  maxRedirects: 0\n  timeout: 60000\n}\n",
+  "output": {
+   "meta": {
+    "name": "Settings All Options Test",
+    "type": "http",
+    "seq": "3"
+   },
+   "http": {
+    "method": "put",
+    "url": "https://api.example.com/all-options"
+   },
+   "headers": [
+    {
+     "name": "content-type",
+     "value": "application/json",
+     "enabled": true
+    }
+   ],
+   "body": {
+    "json": "{\n  \"test\": \"data\"\n}"
+   },
+   "settings": {
+    "encodeUrl": true,
+    "timeout": 60000,
+    "followRedirects": false,
+    "maxRedirects": 0
+   }
+  }
+ },
+ {
+  "name": "tags > tags parser > should parse request tags",
+  "kind": "request",
+  "input": "\nmeta {\n  name: request\n  type: http\n  seq: 1\n  tags: [\n    tag_1\n    tag_2\n    tag_3\n    tag_4\n  ]\n}\n",
+  "output": {
+   "meta": {
+    "name": "request",
+    "type": "http",
+    "seq": "1",
+    "tags": [
+     "tag_1",
+     "tag_2",
+     "tag_3",
+     "tag_4"
+    ]
+   }
+  }
+ }
+]

@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Features
+
+- Import Bruno collections. Opening a folder with a `bruno.json` converts it
+  into a new collection, and lists what could not be taken over
+
+### Fixes
+
+- An opened TOML collection and its requests can be saved right away. Before,
+  saving failed until the app was restarted
+- HEAD and OPTIONS requests in TOML collections no longer load as GET
+
 ## [0.1.15] - 2026-11-30
 
 ### Features
