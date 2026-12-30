@@ -2,10 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## [0.1.16] - 2026-12-30
 
 ### Features
 
+- A new release is offered at start with its release notes, and Update and
+  Restart installs it in one step. Skip This Version hides it until the next
+- Installs from the .deb package can update themselves
 - Import Bruno collections, with Import from in a new collection or by opening
   a folder with a `bruno.json`. What could not be taken over is listed
 
@@ -14,6 +17,19 @@ All notable changes to this project will be documented in this file.
 - An opened TOML collection and its requests can be saved right away. Before,
   saving failed until the app was restarted
 - HEAD and OPTIONS requests in TOML collections no longer load as GET
+- Updating on macOS failed every time, since the update could not be unpacked
+- Installs through Nix are no longer offered updates they can't install
+- Saving an environment in an OpenCollection keeps the order of its variables,
+  its color and the fields Broquest does not use
+- DELETE requests send their body
+- A query that a script adds to the URL is kept beside the query parameters
+- Form uploads work when the content type has a charset
+- Digest auth works when the server offers several schemes, and with a query
+- Copy as cURL includes the query and fills in path parameters
+- Importing cURL keeps every `-d` and `-F`, and reads `-G`, `-I`, `-T`,
+  `--json`, `--data-urlencode` and `-XPOST`
+- Scripts get every type of JSON response parsed, and a body that is not valid
+  JSON as text instead of an error
 
 ## [0.1.15] - 2026-11-30
 
