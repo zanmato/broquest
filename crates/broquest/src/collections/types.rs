@@ -237,6 +237,8 @@ impl From<RequestToml> for RequestData {
             "PUT" => HttpMethod::Put,
             "DELETE" => HttpMethod::Delete,
             "PATCH" => HttpMethod::Patch,
+            "HEAD" => HttpMethod::Head,
+            "OPTIONS" => HttpMethod::Options,
             _ => HttpMethod::Get,
         };
 
